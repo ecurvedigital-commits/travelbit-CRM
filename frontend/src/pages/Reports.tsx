@@ -50,12 +50,6 @@ export default function Reports() {
               ))}
             </div>
           ))}
-          <div className="mt-2 border-t border-ink-line px-2 pt-2 dark:border-navy-600">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-ink-faint">Google Ads</div>
-            <button className="mt-1 text-left text-sm text-forest hover:underline dark:text-mint" onClick={() => openFile(`/reports/google-ads-conversions.csv${qs({ from, to })}`, true).catch(toast.error)}>
-              Offline conversions CSV (GCLID)
-            </button>
-          </div>
         </nav>
         <div className="min-w-0">
           <Card

@@ -109,7 +109,6 @@ r.get(
         travellers: { include: { traveller: true } },
         services: { include: { supplier: { select: { id: true, name: true, phone: true, type: true } } }, orderBy: [{ serviceDate: 'asc' }, { dayNumber: 'asc' }] },
         payments: { orderBy: { paidAt: 'desc' }, include: { receivedBy: { select: { name: true } } } },
-        paymentLinks: { orderBy: { createdAt: 'desc' } },
         refunds: { orderBy: { createdAt: 'desc' } },
         invoices: { orderBy: { issuedAt: 'desc' } },
         payables: { include: { supplier: { select: { name: true } } } },

@@ -6,7 +6,7 @@ import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } 
 export type ReplyVia = 'WHATSAPP' | 'EMAIL' | 'CALL' | 'NOTE';
 export type TabKey = 'all' | 'whatsapp' | 'instagram' | 'facebook' | 'gmail' | 'phone';
 /** Keys of GET /inbox/status. */
-export type StatusKey = 'whatsapp' | 'email' | 'ivr' | 'meta_leads';
+export type StatusKey = 'whatsapp' | 'email' | 'meta_leads';
 
 export interface ChannelTab {
   key: TabKey;
@@ -27,7 +27,7 @@ export const CHANNEL_TABS: ChannelTab[] = [
   { key: 'instagram', label: 'Instagram', navLabel: 'Instagram', icon: (c) => <InstagramIcon className={c} />, reply: 'WHATSAPP', status: 'meta_leads', subtitle: 'Leads from Instagram. Reply on WhatsApp, email or phone.' },
   { key: 'facebook', label: 'Facebook', navLabel: 'Meta / Facebook', icon: (c) => <FacebookIcon className={c} />, reply: 'WHATSAPP', status: 'meta_leads', subtitle: 'Leads from Facebook and Meta lead ads. Reply on WhatsApp, email or phone.' },
   { key: 'gmail', label: 'Gmail', navLabel: 'Gmail', icon: (c) => <GmailIcon className={c} />, reply: 'EMAIL', status: 'email', subtitle: 'Email conversations and email enquiries.' },
-  { key: 'phone', label: 'Phone', navLabel: 'Phone Leads', icon: (c) => <PhoneLeadsIcon className={c} />, reply: 'CALL', status: 'ivr', subtitle: 'Calls and missed calls. Call the customer and log the outcome.' },
+  { key: 'phone', label: 'Phone', navLabel: 'Phone Leads', icon: (c) => <PhoneLeadsIcon className={c} />, reply: 'CALL', subtitle: 'Calls and missed calls. Call the customer and log the outcome.' },
 ];
 
 export const tabByKey = (k?: string | null): ChannelTab => CHANNEL_TABS.find((t) => t.key === k) ?? CHANNEL_TABS[0];

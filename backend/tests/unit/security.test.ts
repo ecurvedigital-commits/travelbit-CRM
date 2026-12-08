@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import crypto from 'crypto';
 import { verifyMetaSignature } from '../../src/integrations/whatsapp';
-import { verifyRazorpaySignature } from '../../src/integrations/razorpay';
 import { encrypt, decrypt, encryptBuffer, decryptBuffer } from '../../src/lib/crypto';
 import { ROLE_PERMISSIONS } from '../../src/config/permissions';
 import { toCsv } from '../../src/lib/export';
@@ -17,12 +16,6 @@ describe('webhook signature verification', () => {
     expect(verifyMetaSignature(Buffer.from(body.toString() + ' '), `sha256=${sign('app-secret', body)}`, 'app-secret')).toBe(false);
     expect(verifyMetaSignature(body, undefined, 'app-secret')).toBe(false);
     expect(verifyMetaSignature(body, `sha256=${sign('', body)}`, '')).toBe(false); // no secret configured → never valid
-  });
-
-  it('Razorpay X-Razorpay-Signature', () => {
-    expect(verifyRazorpaySignature(body, sign('whsec', body), 'whsec')).toBe(true);
-    expect(verifyRazorpaySignature(body, sign('whsec', body).replace(/^./, '0'), 'whsec')).toBe(false);
-    expect(verifyRazorpaySignature(undefined, 'x', 'whsec')).toBe(false);
   });
 });
 

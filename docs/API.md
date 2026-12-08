@@ -27,7 +27,7 @@ Interactive documentation (OpenAPI / Swagger) is served by the API at **`/api/do
 
 ## Webhooks (signature-verified, idempotent, logged)
 
-`GET/POST /api/webhooks/whatsapp` · `POST /api/webhooks/razorpay` · `POST /api/webhooks/ivr` · `GET/POST /api/webhooks/meta-leads`
+`GET/POST /api/webhooks/whatsapp` · `GET/POST /api/webhooks/meta-leads`
 
 ## Auth – `/api/auth`
 
@@ -91,7 +91,6 @@ Interactive documentation (OpenAPI / Swagger) is served by the API at **`/api/do
 | Method | Path |
 |---|---|
 | GET/POST | /payments · PATCH /payments/:id · POST /payments/:id/void · GET /payments/:id/receipt.pdf |
-| POST | /payment-links (Razorpay) |
 | GET | /refunds · POST /refunds/:id/process |
 | POST | /invoices · /invoices/:id/cancel · GET /invoices/:id/pdf (GST: CGST+SGST or IGST) |
 | GET | /payables · POST /payables/:id/pay |
@@ -122,13 +121,13 @@ Interactive documentation (OpenAPI / Swagger) is served by the API at **`/api/do
 
 ## Reports – `/api/reports` (all accept `from`, `to` and `format`)
 
-`/enquiries-by/:dimension` (source | form | page | campaign | departure-city) · `/campaigns` · `/consultants` · `/packages` · `/collections` · `/outstanding` · `/response-sla` · `/lost-reasons` · `/char-dham-season` · `/repeat-customers` · `/google-ads-conversions.csv`
+`/enquiries-by/:dimension` (source | form | page | campaign | departure-city) · `/campaigns` · `/consultants` · `/packages` · `/collections` · `/outstanding` · `/response-sla` · `/lost-reasons` · `/char-dham-season` · `/repeat-customers`
 
 ## Settings – `/api/settings`
 
 | Method | Path | Permission |
 |---|---|---|
-| GET | / · PUT /:key (company, codes, tax, sales, quotation, cancellation, publicForms) | settings.read / settings.manage |
+| GET | / · PUT /:key (company, codes, tax, sales, quotation, cancellation) | settings.read / settings.manage |
 | GET | /roles · GET/POST /users · PATCH /users/:id | user.manage |
 | GET/POST/PATCH | /templates, /website-forms (+ /:id) · GET /website-forms/builtin | settings.manage |
 | GET/POST | /websites · POST /websites/:id/revoke | settings.system |

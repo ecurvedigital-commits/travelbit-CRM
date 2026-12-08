@@ -456,29 +456,4 @@ r.get(
   }),
 );
 
-/**
- * Google Ads offline conversions: CSV in Google's upload template
- * (Parameters:TimeZone header row) for every booking that came from a gclid.
- */
-r.get(
-  '/google-ads-conversions.csv',
-  ah(async (req, res) => {
-    const { start, end } = range(req);
-    const name = String(req.query.conversionName || 'TravelBit Booking');
-    const bookings = await prisma.booking.findMany({
-      where: { ...activeBooking, createdAt: { gte: start, lte: end }, enquiry: { gclid: { not: null } } },
-      select: { totalAmount: true, createdAt: true, enquiry: { select: { gclid: true } } },
-    });
-    const lines = ['Parameters:TimeZone=Asia/Calcutta', 'Google Click ID,Conversion Name,Conversion Time,Conversion Value,Conversion Currency'];
-    for (const b of bookings) {
-      const t = b.createdAt.toLocaleString('sv-SE', { timeZone: 'Asia/Kolkata' });
-      lines.push(`${b.enquiry!.gclid},${name},${t},${num(b.totalAmount)},INR`);
-    }
-    await audit(req, 'EXPORT', 'GoogleAdsConversions', null, { count: bookings.length });
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename="google-ads-offline-conversions.csv"');
-    res.send(lines.join('\n'));
-  }),
-);
-
 export default r;

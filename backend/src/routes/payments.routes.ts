@@ -14,9 +14,6 @@ import { recalcBooking } from '../services/booking.service';
 import { gstSplit } from '../services/pricing';
 import { getSetting } from '../lib/settings';
 import { invoicePdf, receiptPdf } from '../pdf/documents';
-import { createPaymentLink } from '../integrations/razorpay';
-import { renderTemplate, sendWhatsAppToCustomer } from '../services/messaging.service';
-import { env } from '../config/env';
 
 const r = Router();
 const MODE = z.enum(['UPI', 'BANK_TRANSFER', 'CARD', 'CASH', 'PAYMENT_GATEWAY', 'CHEQUE']);
@@ -138,40 +135,6 @@ r.get(
     if (!p) throw notFound('Payment');
     await assertBookingAccess(req, p.bookingId);
     pdfOut(res, await receiptPdf(p.id));
-  }),
-);
-
-// ── Payment links (Razorpay) ──
-r.post(
-  '/payment-links',
-  requirePermission('payment.manage', 'booking.manage'),
-  validate(z.object({ bookingId: z.string(), amount: z.coerce.number().positive(), sendWhatsApp: z.boolean().default(true) })),
-  ah(async (req, res) => {
-    const b = await assertBookingAccess(req, req.body.bookingId);
-    const full = await prisma.booking.findUniqueOrThrow({ where: { id: b.id }, include: { customer: true } });
-    if (req.body.amount > num(b.balanceAmount) + 1) throw badRequest('Amount exceeds the balance');
-    const link = await createPaymentLink({
-      amount: req.body.amount,
-      description: `${b.code} – ${b.title}`,
-      referenceId: `${b.code}-${Date.now().toString(36)}`,
-      customer: { name: full.customer.name, contact: full.customer.phone, email: full.customer.email },
-      callbackUrl: `${env.APP_URL}/payment-complete`,
-    });
-    const row = await prisma.paymentLink.create({ data: { bookingId: b.id, provider: 'razorpay', amount: req.body.amount, providerLinkId: link.id, shortUrl: link.shortUrl } });
-    let message: unknown = null;
-    if (req.body.sendWhatsApp) {
-      const tpl = await prisma.messageTemplate.findUnique({ where: { key: 'payment_link' } });
-      const text = renderTemplate(tpl?.body || 'Namaste {{customerName}}, please pay {{amount}} for {{tour}} ({{bookingCode}}) here: {{link}}', {
-        customerName: full.customer.name.split(' ')[0],
-        amount: `₹${req.body.amount.toLocaleString('en-IN')}`,
-        tour: b.title,
-        bookingCode: b.code,
-        link: link.shortUrl,
-      });
-      message = await sendWhatsAppToCustomer(full.customer, text, { userId: req.user!.id, templateName: 'payment_link' });
-    }
-    await logActivity({ type: 'PAYMENT_LINK', title: `Payment link created for ₹${req.body.amount.toLocaleString('en-IN')}`, bookingId: b.id, userId: req.user!.id });
-    res.status(201).json({ link: serialize(row), message });
   }),
 );
 

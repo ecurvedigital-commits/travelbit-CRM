@@ -289,7 +289,7 @@ async function seedChats() {
       case 'CALL':
       case 'MISSED_CALL':
         thread.push(
-          { dir: 'INBOUND', ch: 'CALL', body: e.source === 'MISSED_CALL' ? 'Missed call on toll-free number' : `Inbound call (3m 12s) – asked about ${pkg} dates and road conditions`, meta: { duration: e.source === 'MISSED_CALL' ? 0 : 192, direction: 'INBOUND' } },
+          { dir: 'INBOUND', ch: 'CALL', body: e.source === 'MISSED_CALL' ? 'Missed call – no answer' : `Inbound call (3m 12s) – asked about ${pkg} dates and road conditions`, meta: { duration: e.source === 'MISSED_CALL' ? 0 : 192, direction: 'INBOUND' } },
           { dir: 'OUTBOUND', ch: 'CALL', body: 'No answer' },
           { dir: 'OUTBOUND', ch: 'CALL', body: `Spoke to customer – ${pax} travellers in ${month}, budget around ₹45,000 per person. Wants the itinerary on WhatsApp.` },
           { dir: 'OUTBOUND', ch: 'WHATSAPP', body: `Namaste ${first} ji, as discussed on the call, here is the day-wise plan for ${pkg}. I'll send the final quotation once you confirm the hotel category.` },

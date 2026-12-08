@@ -10,15 +10,12 @@ import { ah, HttpError, notFound } from '../lib/http';
 import { logger } from '../lib/logger';
 import { getCredentials, setStatus } from '../integrations/registry';
 import { verifyMetaSignature, type WaConfig } from '../integrations/whatsapp';
-import { verifyRazorpaySignature } from '../integrations/razorpay';
-import { hmacSha256Hex, safeEqual, sha256 } from '../lib/crypto';
+import { sha256 } from '../lib/crypto';
 import { normalizePhone } from '../lib/phone';
-import { handleInboundWhatsApp, handleMissedCall, createEnquiryFromSubmission } from '../services/enquiry.service';
-import { getConversation, logCallOrNote } from '../services/messaging.service';
+import { handleInboundWhatsApp, createEnquiryFromSubmission } from '../services/enquiry.service';
+import { getConversation } from '../services/messaging.service';
 import { emitToStaff } from '../lib/socket';
-import { nextReceiptNo } from '../lib/codes';
-import { recalcBooking } from '../services/booking.service';
-import { logActivity, notify } from '../lib/audit';
+import { notify } from '../lib/audit';
 import { env } from '../config/env';
 import { normaliseSubmission } from '../services/formMapping';
 
@@ -28,7 +25,7 @@ type Processor = (payload: Record<string, unknown>) => Promise<void>;
 
 async function record(provider: string, eventId: string, type: string | undefined, payload: unknown, signatureValid: boolean) {
   // A forged (unsigned) request must never occupy a real event id: if it did, the genuine
-  // signed delivery would later be dropped as a "duplicate" (e.g. a lost Razorpay payment).
+  // signed delivery would later be dropped as a "duplicate".
   const id = signatureValid ? eventId : `invalid:${crypto.randomUUID()}:${eventId}`.slice(0, 190);
   try {
     return await prisma.webhookEvent.create({ data: { provider, eventId: id, type, payload: payload as object, signatureValid, status: signatureValid ? 'RECEIVED' : 'IGNORED' } });
@@ -139,75 +136,6 @@ r.post(
   }),
 );
 
-// ───────────── Razorpay ─────────────
-const processRazorpay: Processor = async (p) => {
-  if (p.event !== 'payment_link.paid') return;
-  const payload = p.payload as { payment_link?: { entity: { id: string } }; payment?: { entity: { id: string; amount: number; method?: string } } };
-  const linkId = payload.payment_link?.entity.id;
-  const pay = payload.payment?.entity;
-  if (!linkId || !pay) throw new Error('payment_link.paid without link/payment entity');
-  const link = await prisma.paymentLink.findUnique({ where: { providerLinkId: linkId } });
-  if (!link) throw new Error(`Unknown payment link ${linkId}`);
-  const existing = await prisma.payment.findUnique({ where: { gatewayPaymentId: pay.id } });
-  if (existing) return;
-  const amount = pay.amount / 100;
-  await prisma.$transaction(async (tx) => {
-    await tx.payment.create({
-      data: { bookingId: link.bookingId, amount, mode: 'PAYMENT_GATEWAY', reference: pay.id, gatewayPaymentId: pay.id, paidAt: new Date(), receiptNo: await nextReceiptNo(tx), notes: `Razorpay ${pay.method ?? ''}`.trim() },
-    });
-    await tx.paymentLink.update({ where: { id: link.id }, data: { status: 'paid' } });
-    await recalcBooking(link.bookingId, tx);
-  });
-  const b = await prisma.booking.findUnique({ where: { id: link.bookingId } });
-  await logActivity({ type: 'PAYMENT', title: `Online payment received ₹${amount.toLocaleString('en-IN')} (Razorpay)`, bookingId: link.bookingId, customerId: b?.customerId });
-  if (b?.consultantId) await notify(b.consultantId, { type: 'PAYMENT', title: `₹${amount.toLocaleString('en-IN')} paid online on ${b.code}`, link: `/bookings/${b.id}` });
-};
-
-r.post(
-  '/razorpay',
-  ah(async (req, res) => {
-    const creds = await getCredentials<{ webhookSecret: string }>('razorpay');
-    const valid = verifyRazorpaySignature(req.rawBody, req.headers['x-razorpay-signature'] as string, creds?.config.webhookSecret || '');
-    const eventId = (req.headers['x-razorpay-event-id'] as string) || `rzp:${sha256(req.rawBody?.toString() || '')}`;
-    const ev = await record('razorpay', eventId, req.body?.event, req.body, valid);
-    if (!valid) throw new HttpError(401, 'Invalid signature');
-    res.json({ ok: true });
-    if (ev) await run(ev.id, processRazorpay);
-  }),
-);
-
-// ───────────── IVR / toll-free (provider-agnostic) ─────────────
-// Configure your IVR (Exotel / Knowlarity / MyOperator…) to POST JSON:
-// { event_id, caller, status: "missed" | "answered", duration, recording_url, agent_phone }
-// with header X-TB-Signature: hex HMAC-SHA256(sharedSecret, rawBody)
-const processIvr: Processor = async (p) => {
-  const phone = normalizePhone(p.caller as string);
-  if (!phone) throw new Error('Invalid caller number');
-  if (String(p.status).toLowerCase() === 'missed') {
-    await handleMissedCall(phone, { duration: p.duration, at: p.timestamp });
-    return;
-  }
-  const customer = await prisma.customer.findUnique({ where: { phone } });
-  if (customer) await logCallOrNote(customer.id, 'CALL', `Inbound call (${p.duration ?? 0}s)`, undefined, { recordingUrl: p.recording_url, duration: p.duration, direction: 'INBOUND' });
-  else await handleMissedCall(phone, { answered: true, duration: p.duration });
-};
-
-r.post(
-  '/ivr',
-  ah(async (req, res) => {
-    const creds = await getCredentials<{ sharedSecret: string }>('ivr');
-    const secret = creds?.config.sharedSecret || '';
-    const sig = req.headers['x-tb-signature'] as string | undefined;
-    const valid = !!secret && !!sig && !!req.rawBody && safeEqual(sig, hmacSha256Hex(secret, req.rawBody));
-    const eventId = String(req.body?.event_id || sha256(req.rawBody?.toString() || ''));
-    const ev = await record('ivr', eventId, String(req.body?.status || 'call'), req.body, valid);
-    if (!valid) throw new HttpError(401, 'Invalid signature');
-    if (creds && creds.status !== 'CONNECTED') await setStatus('ivr', true);
-    res.json({ ok: true });
-    if (ev) await run(ev.id, processIvr);
-  }),
-);
-
 // ───────────── Meta Lead Ads (optional) ─────────────
 const processMetaLead: Processor = async (p) => {
   const creds = await getCredentials<{ pageAccessToken: string }>('meta_leads');
@@ -251,8 +179,6 @@ r.post(
 
 const PROCESSORS: Record<string, (type: string | null) => Processor | null> = {
   whatsapp: (t) => (t === 'message' ? processWhatsAppMessage : t === 'status' ? processWhatsAppStatus : null),
-  razorpay: () => processRazorpay,
-  ivr: () => processIvr,
   meta_leads: () => processMetaLead,
 };
 

@@ -6,8 +6,7 @@
  *
  * <script src="/js/tb-crm.js" defer
  *         data-endpoint="https://crm.travelbitholidays.co/api/public/enquiries"
- *         data-key="tbk_xxxxxxxx"
- *         data-recaptcha-site-key=""></script>
+ *         data-key="tbk_xxxxxxxx"></script>
  */
 (function () {
   'use strict';
@@ -15,7 +14,6 @@
   if (!me) return;
   var ENDPOINT = me.getAttribute('data-endpoint');
   var KEY = me.getAttribute('data-key');
-  var SITE_KEY = me.getAttribute('data-recaptcha-site-key') || '';
   if (!ENDPOINT || !KEY) return;
 
   // ── first-touch attribution (kept 90 days) ──
@@ -42,15 +40,6 @@
     }
   })();
 
-  function getToken() {
-    if (!SITE_KEY || !window.grecaptcha || !window.grecaptcha.execute) return Promise.resolve(undefined);
-    return new Promise(function (resolve) {
-      window.grecaptcha.ready(function () {
-        window.grecaptcha.execute(SITE_KEY, { action: 'enquiry' }).then(resolve, function () { resolve(undefined); });
-      });
-    });
-  }
-
   function send(data) {
     var a = readAttr();
     var body = Object.assign({}, a, data, {
@@ -58,8 +47,7 @@
       page_url: location.href.split('#')[0],
       referrer: document.referrer || undefined,
     });
-    return getToken().then(function (t) {
-      if (t) body.recaptcha_token = t;
+    return Promise.resolve().then(function () {
       var json = JSON.stringify(body);
       // text/plain avoids a CORS preflight; keepalive lets it finish during page navigation
       try {

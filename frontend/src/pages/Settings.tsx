@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BarChart3, CheckCircle2, Copy, CreditCard, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, Copy, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Select, Textarea, useToast } from '../components/ui';
-import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } from '../components/ChannelIcons';
+import { FacebookIcon, GmailIcon, InstagramIcon, WhatsAppIcon } from '../components/ChannelIcons';
 import { StatusPill } from '../components/StatusChip';
 import { ago, date, dateTime, humanize, inr, isoDate } from '../utils/format';
 
@@ -73,7 +73,6 @@ const LABELS: Record<string, string> = {
   whatsappAlertToConsultant: 'WhatsApp alert to consultant on new lead',
   whatsappClickStubMatchHours: 'Match WhatsApp-click to first message within (hours)',
   validityDays: 'Quotation validity (days)',
-  recaptchaRequired: 'Require reCAPTCHA on website forms',
   stateName: 'State (for CGST/SGST vs IGST)',
   tollFree: 'Toll-free number',
   logoUrl: 'Logo URL',
@@ -83,7 +82,7 @@ function BusinessSettings({ tab }: { tab: 'company' | 'sales' | 'quotation' }) {
   const { data, isLoading, error } = useQuery<any>({ queryKey: ['settings'], queryFn: () => api.get('/settings') });
   if (isLoading) return <Loading />;
   if (error) return <ErrorBox error={error} />;
-  const sections: Record<typeof tab, string[]> = { company: ['company'], sales: ['sales', 'tax', 'codes', 'publicForms'], quotation: ['quotation', 'cancellation'] };
+  const sections: Record<typeof tab, string[]> = { company: ['company'], sales: ['sales', 'tax', 'codes'], quotation: ['quotation', 'cancellation'] };
   return (
     <div className="space-y-5">
       {sections[tab].map((k) => (
@@ -93,7 +92,7 @@ function BusinessSettings({ tab }: { tab: 'company' | 'sales' | 'quotation' }) {
   );
 }
 
-const TITLES: Record<string, string> = { company: 'Company profile', sales: 'Sales rules', tax: 'Tax', codes: 'Document numbering', publicForms: 'Website forms', quotation: 'Quotation defaults', cancellation: 'Cancellation policy' };
+const TITLES: Record<string, string> = { company: 'Company profile', sales: 'Sales rules', tax: 'Tax', codes: 'Document numbering', quotation: 'Quotation defaults', cancellation: 'Cancellation policy' };
 
 function SettingSection({ name, value }: { name: string; value: any }) {
   const { can } = useAuth();
@@ -845,19 +844,17 @@ function Websites() {
 }
 
 /* ───────── Integrations ───────── */
-const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?: string; group: 'channels' | 'tools'; icon: JSX.Element }> = {
+const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?: string; icon: JSX.Element }> = {
   whatsapp: {
     title: 'WhatsApp Cloud API (Meta)',
     subtitle: 'Send and receive WhatsApp messages directly from the CRM Inbox and Enquiry 360°.',
     webhook: '/api/webhooks/whatsapp',
-    group: 'channels',
     icon: <WhatsAppIcon className="h-5 w-5" />,
   },
   meta_leads: {
     title: 'Meta / Facebook & Instagram Lead Ads',
     subtitle: 'Capture Facebook and Instagram Lead Ad submissions in real time.',
     webhook: '/api/webhooks/meta-leads',
-    group: 'channels',
     icon: (
       <span className="flex items-center -space-x-1.5">
         <FacebookIcon className="h-4 w-4 ring-1 ring-white rounded-full" />
@@ -868,34 +865,7 @@ const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?:
   smtp: {
     title: 'Email / Gmail (SMTP)',
     subtitle: 'Send quotations, booking vouchers, invoices and email replies from the CRM.',
-    group: 'channels',
     icon: <GmailIcon className="h-5 w-5" />,
-  },
-  ivr: {
-    title: 'Phone Leads (IVR / Toll-Free)',
-    subtitle: 'Toll-free missed calls and IVR events automatically create enquiries (signed with X-TB-Signature).',
-    webhook: '/api/webhooks/ivr',
-    group: 'channels',
-    icon: <PhoneLeadsIcon className="h-5 w-5" />,
-  },
-  razorpay: {
-    title: 'Razorpay Payments',
-    subtitle: 'Generate payment links and record customer payments automatically.',
-    webhook: '/api/webhooks/razorpay',
-    group: 'tools',
-    icon: <CreditCard className="h-5 w-5 text-blue-600" />,
-  },
-  google_ads: {
-    title: 'Google Ads',
-    subtitle: 'Track offline conversions using the GCLID CSV export in Reports.',
-    group: 'tools',
-    icon: <BarChart3 className="h-5 w-5 text-amber-500" />,
-  },
-  recaptcha: {
-    title: 'Google reCAPTCHA v3',
-    subtitle: 'Protect public website enquiry forms from spam submissions.',
-    group: 'tools',
-    icon: <ShieldCheck className="h-5 w-5 text-emerald-600" />,
   },
 };
 
@@ -903,8 +873,6 @@ function Integrations() {
   const { data, isLoading, error } = useQuery<any[]>({ queryKey: ['integrations'], queryFn: () => api.get('/settings/integrations') });
   if (isLoading) return <Loading />;
   const items = data ?? [];
-  const channels = items.filter((p) => (PROVIDER_INFO[p.provider]?.group ?? 'tools') === 'channels');
-  const tools = items.filter((p) => (PROVIDER_INFO[p.provider]?.group ?? 'tools') === 'tools');
   const connectedCount = items.filter((p) => p.status === 'CONNECTED').length;
 
   return (
@@ -918,23 +886,11 @@ function Integrations() {
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-bold uppercase tracking-wider text-forest">Lead &amp; Chat Channels</h3>
-            <p className="text-xs text-ink-muted">Connect messaging, email, social lead forms, and phone lines where leads arrive.</p>
+            <p className="text-xs text-ink-muted">Connect WhatsApp, email and social lead forms where leads arrive.</p>
           </div>
         </div>
         <div className="space-y-4">
-          {channels.map((p) => (
-            <Provider key={p.provider} p={p} />
-          ))}
-        </div>
-      </div>
-
-      <div className="space-y-4 pt-2">
-        <div>
-          <h3 className="text-sm font-bold uppercase tracking-wider text-forest">Payments, Ads &amp; Security</h3>
-          <p className="text-xs text-ink-muted">Payment gateway, offline conversion tracking, and spam protection.</p>
-        </div>
-        <div className="space-y-4">
-          {tools.map((p) => (
+          {items.map((p) => (
             <Provider key={p.provider} p={p} />
           ))}
         </div>
@@ -972,7 +928,7 @@ function Provider({ p }: { p: any }) {
     },
     onError: toast.error,
   });
-  const info = PROVIDER_INFO[p.provider] ?? { title: p.provider, subtitle: '', group: 'tools', icon: <KeyRound className="h-5 w-5 text-forest" /> };
+  const info = PROVIDER_INFO[p.provider] ?? { title: p.provider, subtitle: '', icon: <KeyRound className="h-5 w-5 text-forest" /> };
   const webhookUrl = info.webhook ? `${window.location.origin}${info.webhook}` : null;
 
   return (

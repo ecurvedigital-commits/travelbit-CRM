@@ -327,13 +327,13 @@ model User {
   refreshTokens       RefreshToken[]
   notifications       Notification[]
   auditLogs           AuditLog[]
-  assignedEnquiries   Enquiry[]          @relation("EnquiryAssignee")
-  consultantBookings  Booking[]          @relation("BookingConsultant")
-  opsBookings         Booking[]          @relation("BookingOps")
-  followUps           FollowUp[]         @relation("FollowUpAssignee")
-  createdFollowUps    FollowUp[]         @relation("FollowUpCreator")
-  quotationsCreated   Quotation[]        @relation("QuotationCreator")
-  quotationsApproved  Quotation[]        @relation("QuotationApprover")
+  assignedEnquiries   Enquiry[]            @relation("EnquiryAssignee")
+  consultantBookings  Booking[]            @relation("BookingConsultant")
+  opsBookings         Booking[]            @relation("BookingOps")
+  followUps           FollowUp[]           @relation("FollowUpAssignee")
+  createdFollowUps    FollowUp[]           @relation("FollowUpCreator")
+  quotationsCreated   Quotation[]          @relation("QuotationCreator")
+  quotationsApproved  Quotation[]          @relation("QuotationApprover")
   paymentsReceived    Payment[]
   messagesSent        Message[]
   activities          Activity[]
@@ -517,29 +517,29 @@ model PackageType {
 }
 
 model Package {
-  id             String           @id @default(cuid())
-  name           String
-  slug           String           @unique
-  destinationId  String
-  destination    Destination      @relation(fields: [destinationId], references: [id])
-  categoryId     String?
-  category       PackageCategory? @relation(fields: [categoryId], references: [id])
-  nights         Int
-  days           Int
-  startingPrice  Decimal          @db.Decimal(12, 2)
-  priceConfirmed Boolean          @default(false) // false = taken from website, needs business confirmation
-  description    String?
-  tags           String[]         @default([])
-  highlights     String[]         @default([])
-  inclusions     String[]         @default([])
-  exclusions     String[]         @default([])
-  season         String?
-  coverImage     String?
-  isInternational Boolean         @default(false)
-  isActive       Boolean          @default(true)
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-  deletedAt      DateTime?
+  id              String           @id @default(cuid())
+  name            String
+  slug            String           @unique
+  destinationId   String
+  destination     Destination      @relation(fields: [destinationId], references: [id])
+  categoryId      String?
+  category        PackageCategory? @relation(fields: [categoryId], references: [id])
+  nights          Int
+  days            Int
+  startingPrice   Decimal          @db.Decimal(12, 2)
+  priceConfirmed  Boolean          @default(false) // false = taken from website, needs business confirmation
+  description     String?
+  tags            String[]         @default([])
+  highlights      String[]         @default([])
+  inclusions      String[]         @default([])
+  exclusions      String[]         @default([])
+  season          String?
+  coverImage      String?
+  isInternational Boolean          @default(false)
+  isActive        Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  deletedAt       DateTime?
 
   departureCities DepartureCity[]
   packageTypes    PackageType[]
@@ -809,17 +809,16 @@ model Booking {
   updatedAt             DateTime      @updatedAt
   deletedAt             DateTime?
 
-  travellers   BookingTraveller[]
-  services     BookingService[]
-  payments     Payment[]
-  paymentLinks PaymentLink[]
-  refunds      Refund[]
-  invoices     Invoice[]
-  payables     SupplierPayable[]
-  followUps    FollowUp[]
-  activities   Activity[]
-  review       Review?
-  documents    Document[]
+  travellers BookingTraveller[]
+  services   BookingService[]
+  payments   Payment[]
+  refunds    Refund[]
+  invoices   Invoice[]
+  payables   SupplierPayable[]
+  followUps  FollowUp[]
+  activities Activity[]
+  review     Review?
+  documents  Document[]
 
   @@index([status])
   @@index([startDate])
@@ -838,30 +837,30 @@ model BookingTraveller {
 }
 
 model BookingService {
-  id             String            @id @default(cuid())
-  bookingId      String
-  booking        Booking           @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  supplierId     String?
-  supplier       Supplier?         @relation(fields: [supplierId], references: [id])
-  type           ServiceType
-  dayNumber      Int?
-  serviceDate    DateTime?         @db.Date
-  endDate        DateTime?         @db.Date
-  description    String
-  location       String?
-  confirmationNo String?
-  status         ServiceStatus     @default(PENDING)
-  costAmount     Decimal           @default(0) @db.Decimal(12, 2)
-  driverName     String?
-  driverPhone    String?
-  vehicleNo      String?
-  slotTime       String?
-  voucherNo      String?           @unique
+  id              String            @id @default(cuid())
+  bookingId       String
+  booking         Booking           @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  supplierId      String?
+  supplier        Supplier?         @relation(fields: [supplierId], references: [id])
+  type            ServiceType
+  dayNumber       Int?
+  serviceDate     DateTime?         @db.Date
+  endDate         DateTime?         @db.Date
+  description     String
+  location        String?
+  confirmationNo  String?
+  status          ServiceStatus     @default(PENDING)
+  costAmount      Decimal           @default(0) @db.Decimal(12, 2)
+  driverName      String?
+  driverPhone     String?
+  vehicleNo       String?
+  slotTime        String?
+  voucherNo       String?           @unique
   voucherIssuedAt DateTime?
-  notes          String?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
-  payables       SupplierPayable[]
+  notes           String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  payables        SupplierPayable[]
 
   @@index([bookingId])
   @@index([serviceDate])
@@ -869,38 +868,24 @@ model BookingService {
 }
 
 model Payment {
-  id               String      @id @default(cuid())
-  bookingId        String
-  booking          Booking     @relation(fields: [bookingId], references: [id])
-  amount           Decimal     @db.Decimal(12, 2)
-  mode             PaymentMode
-  reference        String? // UTR / txn id
-  paidAt           DateTime
-  receivedById     String?
-  receivedBy       User?       @relation(fields: [receivedById], references: [id])
-  receiptNo        String      @unique
-  notes            String?
-  gatewayPaymentId String?     @unique
-  isVoid           Boolean     @default(false)
-  voidReason       String?
-  createdAt        DateTime    @default(now())
-  updatedAt        DateTime    @updatedAt
+  id           String      @id @default(cuid())
+  bookingId    String
+  booking      Booking     @relation(fields: [bookingId], references: [id])
+  amount       Decimal     @db.Decimal(12, 2)
+  mode         PaymentMode
+  reference    String? // UTR / txn id
+  paidAt       DateTime
+  receivedById String?
+  receivedBy   User?       @relation(fields: [receivedById], references: [id])
+  receiptNo    String      @unique
+  notes        String?
+  isVoid       Boolean     @default(false)
+  voidReason   String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
 
   @@index([bookingId])
   @@index([paidAt])
-}
-
-model PaymentLink {
-  id             String   @id @default(cuid())
-  bookingId      String
-  booking        Booking  @relation(fields: [bookingId], references: [id])
-  provider       String // razorpay | payu
-  amount         Decimal  @db.Decimal(12, 2)
-  providerLinkId String   @unique
-  shortUrl       String
-  status         String   @default("created")
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
 }
 
 model Refund {
@@ -937,23 +922,23 @@ model Invoice {
 }
 
 model Supplier {
-  id              String            @id @default(cuid())
-  name            String
-  type            SupplierType
-  contactPerson   String?
-  phone           String?
-  email           String?
-  city            String?
-  gstin           String?
-  rateNotes       String?
-  bankDetailsEnc  String?
-  isActive        Boolean           @default(true)
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
-  deletedAt       DateTime?
-  services        BookingService[]
-  payables        SupplierPayable[]
-  quotationItems  QuotationItem[]
+  id             String            @id @default(cuid())
+  name           String
+  type           SupplierType
+  contactPerson  String?
+  phone          String?
+  email          String?
+  city           String?
+  gstin          String?
+  rateNotes      String?
+  bankDetailsEnc String?
+  isActive       Boolean           @default(true)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  deletedAt      DateTime?
+  services       BookingService[]
+  payables       SupplierPayable[]
+  quotationItems QuotationItem[]
 
   @@index([type])
 }
@@ -982,19 +967,19 @@ model SupplierPayable {
 // ───────────────────────── Partner agents (marketplace) ─────────────────────────
 
 model PartnerAgent {
-  id          String         @id @default(cuid())
-  companyName String
-  contactName String
-  phone       String?
-  email       String         @unique
-  city        String?
-  specialities String[]      @default([])
-  isActive    Boolean        @default(true)
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
-  user        User?
-  shares      EnquiryShare[]
-  quotes      AgentQuote[]
+  id           String         @id @default(cuid())
+  companyName  String
+  contactName  String
+  phone        String?
+  email        String         @unique
+  city         String?
+  specialities String[]       @default([])
+  isActive     Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  user         User?
+  shares       EnquiryShare[]
+  quotes       AgentQuote[]
 }
 
 model EnquiryShare {
@@ -1243,7 +1228,7 @@ model Setting {
 
 model IntegrationCredential {
   id             String            @id @default(cuid())
-  provider       String            @unique // whatsapp | smtp | razorpay | ivr | google_ads | meta_leads | recaptcha
+  provider       String            @unique // whatsapp | smtp | meta_leads
   configEnc      String // AES-256-GCM encrypted JSON
   status         IntegrationStatus @default(NOT_CONNECTED)
   lastVerifiedAt DateTime?

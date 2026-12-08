@@ -20,12 +20,12 @@ docs/      API.md · DEPLOYMENT.md · WEBSITE_INTEGRATION.md · website-snippet/
 | Quotations | Live pricing (GST, TCS for international trips, discount approval above a limit), versioned revisions, branded PDF, tracked share link, accept and convert to booking. |
 | Partner marketplace | Share an anonymised requirement with up to 3 partner agents, collect quotes in their portal, rate them, and sell the chosen one with your margin. |
 | Bookings and operations | Status flow, travellers, services and suppliers (creating payables), vouchers, departure manifest, slab-based cancellation with an automatic refund entry. |
-| Accounts | Payments and receipts, Razorpay payment links, GST invoices (CGST+SGST or IGST), refunds, supplier payables, outstanding balances. |
+| Accounts | Payments and receipts, GST invoices (CGST+SGST or IGST), refunds, supplier payables, outstanding balances. |
 | Follow-ups | Today, overdue, upcoming and completed; reschedule history; reminders. |
 | Inbox | WhatsApp-first shared inbox with templates. A message that was not delivered is shown as NOT sent, with a manual-send link. |
 | Customers | Profile, travellers with encrypted ID numbers (each reveal is audited), trip history. |
 | Reviews | Automatic post-trip feedback link; ratings of 3 or below are flagged for resolution. |
-| Reports | 14 reports plus a Google Ads offline-conversion CSV; every report exports to CSV, Excel and PDF. |
+| Reports | 14 reports; every report exports to CSV, Excel and PDF. |
 | Settings | Company, tax, numbering, sales rules, cancellation slabs, users and roles, templates, website forms, API keys, integrations (verified status), campaigns, yatra seasons, lookups, audit log, webhook log. |
 
 Six staff roles have their own permissions: Super Admin, Admin, Sales Manager, Consultant, Operations and Accounts. A seventh role, Partner Agent, can only use the restricted partner portal.
@@ -77,10 +77,6 @@ None are pre-connected. Each needs credentials entered under **Settings → Inte
 |---|---|
 | WhatsApp Cloud API (Meta) | Phone number ID, WABA ID, permanent access token, app secret, webhook verify token, and approved message templates for messages outside the 24-hour window. |
 | Email (SMTP) | Host, port, user, password, from-address. |
-| Razorpay | Key ID, key secret, webhook secret. |
-| IVR / toll-free | Provider name and a shared secret; the provider must be able to POST signed webhooks. |
-| Google reCAPTCHA v3 | Site key and secret key. |
-| Google Ads | Customer ID and conversion action name (the GCLID CSV is uploaded manually). |
 | Meta Lead Ads | Page ID, page access token, app secret, verify token. |
 
 Until an integration is connected, the CRM never claims a message was sent. The user gets a one-click `wa.me` or `mailto:` link and marks the item as sent manually.
@@ -92,7 +88,7 @@ Until an integration is connected, the CRM never claims a message was sent. The 
 - **Access control.** RBAC on every route, plus per-consultant data scoping.
 - **Encryption at rest.** AES-256-GCM protects integration credentials, traveller ID numbers and ID-proof uploads.
 - **Webhooks.** Verified by HMAC signature and processed idempotently.
-- **Public endpoint.** Protected by an API key, a CORS allow-list, honeypots, a rate limit and optional reCAPTCHA.
+- **Public endpoint.** Protected by an API key, a CORS allow-list, honeypots and a rate limit.
 - **Audit log.** Covers money movements, settings changes, exports and sensitive reveals.
 - **Hardening.** Helmet headers, zod validation on every input, upload type and size limits.
 - **Secrets.** None in the frontend bundle; `.env` files are git-ignored.

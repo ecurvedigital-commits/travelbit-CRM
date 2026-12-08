@@ -16,17 +16,11 @@ r.use(requirePermission('inbox.use'));
 r.get(
   '/status',
   ah(async (_req, res) => {
-    const [wa, smtp, ivr, meta] = await Promise.all([
-      getCredentials('whatsapp'),
-      getCredentials('smtp'),
-      getCredentials('ivr'),
-      getCredentials('meta_leads'),
-    ]);
+    const [wa, smtp, meta] = await Promise.all([getCredentials('whatsapp'), getCredentials('smtp'), getCredentials('meta_leads')]);
     const company = await getSetting('company');
     res.json({
       whatsapp: { status: wa?.status ?? 'NOT_CONNECTED', number: company.whatsapp },
       email: { status: smtp?.status ?? 'NOT_CONNECTED', address: company.email },
-      ivr: { status: ivr?.status ?? 'NOT_CONNECTED', number: company.tollFree },
       meta_leads: { status: meta?.status ?? 'NOT_CONNECTED' },
     });
   }),

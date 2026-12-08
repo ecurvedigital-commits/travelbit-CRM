@@ -1,7 +1,7 @@
 /**
  * Public endpoints called by travelbitholidays.co and by customers' browsers.
  * No user session; protected by website API key, CORS allow-list, honeypot,
- * per-IP rate limit and optional reCAPTCHA.
+ * honeypot fields and a per-IP rate limit.
  */
 import { Router, type Request } from 'express';
 import { z } from 'zod';
@@ -11,8 +11,6 @@ import { sha256 } from '../lib/crypto';
 import { publicEnquiryLimiter } from '../middleware/rateLimits';
 import { normaliseSubmission, BUILTIN_FORM_MAP, type FormKind } from '../services/formMapping';
 import { createEnquiryFromSubmission, createWhatsAppClickStub, type Attribution } from '../services/enquiry.service';
-import { checkRecaptcha } from '../integrations/recaptcha';
-import { getSetting } from '../lib/settings';
 import { quotationPdf } from '../pdf/documents';
 import { logActivity, notify } from '../lib/audit';
 import { logger } from '../lib/logger';
@@ -35,7 +33,6 @@ const metaSchema = z
     gclid: str(300),
     fbclid: str(300),
     consent: z.union([z.boolean(), z.string()]).optional(),
-    recaptcha_token: str(4000),
     // honeypots: real visitors never fill these
     _hp: str(500),
     botcheck: z.union([z.string(), z.boolean()]).optional(),
@@ -77,10 +74,6 @@ r.post(
       logger.warn({ ip: req.ip }, 'honeypot triggered on public enquiry');
       return res.status(200).json({ ok: true });
     }
-
-    const { recaptchaRequired } = await getSetting('publicForms');
-    const captcha = await checkRecaptcha(body.recaptcha_token, req.ip, recaptchaRequired);
-    if (!captcha.ok) throw badRequest(captcha.reason || 'Spam check failed');
 
     const formKey = body.form_id || 'unknown';
     const registered = await prisma.websiteForm.findUnique({ where: { formKey } });

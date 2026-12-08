@@ -234,13 +234,6 @@ export const MESSAGE_TEMPLATES = [
     body: 'Namaste {{customerName}}, please find your quotation for {{packageName}} – total {{total}}.\nView / download: {{link}}\nValid till {{validUntil}}. Reply here for any changes. – {{consultantName}}, {{companyName}}',
   },
   {
-    key: 'payment_link',
-    name: 'Payment link',
-    channel: 'WHATSAPP',
-    category: 'Accounts',
-    body: 'Namaste {{customerName}}, please pay {{amount}} for {{tour}} ({{bookingCode}}) using this secure link: {{link}}\nYou will receive a receipt immediately after payment.',
-  },
-  {
     key: 'booking_confirmation',
     name: 'Booking confirmation / voucher',
     channel: 'WHATSAPP',

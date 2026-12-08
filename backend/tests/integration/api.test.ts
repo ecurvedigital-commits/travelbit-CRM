@@ -434,22 +434,15 @@ describe('webhooks', () => {
     expect((await request(app).get('/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=42')).status).toBe(403);
   });
 
-  it('a forged Razorpay event cannot block the genuine delivery with the same event id', async () => {
-    const { saveCredentials } = await import('../../src/integrations/registry');
-    const webhookSecret = 'rzp-test-webhook-secret';
-    await saveCredentials('razorpay', { keyId: 'rzp_test', keySecret: 'x', webhookSecret });
-    const body = JSON.stringify({ event: 'payment.captured', payload: {} });
-    const forged = await request(app).post('/api/webhooks/razorpay').set('Content-Type', 'application/json').set('X-Razorpay-Event-Id', 'evt_REAL_1').set('X-Razorpay-Signature', 'deadbeef').send(body);
+  it('a forged WhatsApp delivery cannot block the genuine one for the same message', async () => {
+    const body = JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ wa_id: '919812300077', profile: { name: 'Forge Test' } }], messages: [{ id: 'wamid.FORGE1', from: '919812300077', type: 'text', text: { body: 'Hi' } }] } }] }] });
+    const forged = await request(app).post('/api/webhooks/whatsapp').set('Content-Type', 'application/json').set('X-Hub-Signature-256', 'sha256=deadbeef').send(body);
     expect(forged.status).toBe(401);
-    const real = await request(app)
-      .post('/api/webhooks/razorpay')
-      .set('Content-Type', 'application/json')
-      .set('X-Razorpay-Event-Id', 'evt_REAL_1')
-      .set('X-Razorpay-Signature', crypto.createHmac('sha256', webhookSecret).update(body).digest('hex'))
-      .send(body);
+    const real = await request(app).post('/api/webhooks/whatsapp').set('Content-Type', 'application/json').set('X-Hub-Signature-256', sign(body)).send(body);
     expect(real.status).toBe(200);
-    await waitFor(async () => (await prisma.webhookEvent.findFirst({ where: { provider: 'razorpay', eventId: 'evt_REAL_1' } }))?.status === 'PROCESSED');
-    const ev = await prisma.webhookEvent.findFirstOrThrow({ where: { provider: 'razorpay', eventId: 'evt_REAL_1' } });
+    await waitFor(async () => (await prisma.webhookEvent.findFirst({ where: { provider: 'whatsapp', eventId: 'msg:wamid.FORGE1' } }))?.status === 'PROCESSED');
+    expect(await prisma.message.count({ where: { externalId: 'wamid.FORGE1' } })).toBe(1);
+    const ev = await prisma.webhookEvent.findFirstOrThrow({ where: { provider: 'whatsapp', eventId: 'msg:wamid.FORGE1' } });
     expect(ev.signatureValid).toBe(true);
     expect(ev.status).toBe('PROCESSED');
   });

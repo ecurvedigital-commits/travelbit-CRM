@@ -77,9 +77,6 @@ export const SETTING_DEFAULTS = {
       { minDaysBefore: 0, chargePct: 100 },
     ],
   },
-  publicForms: {
-    recaptchaRequired: false,
-  },
 };
 
 export type Settings = typeof SETTING_DEFAULTS;

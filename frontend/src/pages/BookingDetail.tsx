@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Ban, CalendarClock, FileText, Link2, Pencil, Plus, Receipt, Send, Star, Ticket, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, Ban, CalendarClock, FileText, Pencil, Plus, Receipt, Send, Star, Ticket, Trash2, Users } from 'lucide-react';
 import { api, openFile } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, opsUsers } from '../hooks/useLookups';
@@ -429,7 +429,6 @@ function Payments({ b }: { b: any }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [pay, setPay] = useState(false);
-  const [link, setLink] = useState(false);
   const inv = () => qc.invalidateQueries({ queryKey: ['booking', b.id] });
   const voidP = useMutation({ mutationFn: (v: { id: string; reason: string }) => api.post(`/accounts/payments/${v.id}/void`, { reason: v.reason }), onSuccess: () => (toast.success('Payment voided'), inv()), onError: toast.error });
   const invoice = useMutation({ mutationFn: () => api.post('/accounts/invoices', { bookingId: b.id }), onSuccess: () => (toast.success('GST invoice issued'), inv()), onError: toast.error });
@@ -441,11 +440,6 @@ function Payments({ b }: { b: any }) {
         bodyClass="p-0"
         actions={
           <>
-            {can('payment.manage', 'booking.manage') && !closed && Number(b.balanceAmount) > 0 && (
-              <button className="btn-outline btn-sm" onClick={() => setLink(true)}>
-                <Link2 className="h-4 w-4" /> Payment link
-              </button>
-            )}
             {can('payment.manage') && !closed && Number(b.balanceAmount) > 0 && (
               <button className="btn-primary btn-sm" onClick={() => setPay(true)}>
                 <Plus className="h-4 w-4" /> Record payment
@@ -506,21 +500,6 @@ function Payments({ b }: { b: any }) {
         )}
       </Card>
 
-      {!!b.paymentLinks.length && (
-        <Card title="Payment links" bodyClass="p-0">
-          <ul className="divide-y divide-ink-line dark:divide-navy-600">
-            {b.paymentLinks.map((l: any) => (
-              <li key={l.id} className="flex items-center justify-between gap-2 px-4 py-2 text-sm">
-                <span>
-                  {inr(l.amount)} · <a href={l.shortUrl} target="_blank" rel="noreferrer" className="text-forest underline dark:text-mint">{l.shortUrl}</a>
-                </span>
-                <StatusPill status={l.status} />
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
       {!!b.refunds.length && (
         <Card title="Refunds" bodyClass="p-0">
           <ul className="divide-y divide-ink-line dark:divide-navy-600">
@@ -566,7 +545,6 @@ function Payments({ b }: { b: any }) {
         )}
       </Card>
       {pay && <RecordPayment b={b} onClose={() => setPay(false)} />}
-      {link && <PaymentLink b={b} onClose={() => setLink(false)} />}
     </div>
   );
 }
@@ -621,50 +599,6 @@ export function RecordPayment({ b, onClose }: { b: any; onClose: () => void }) {
           <Input {...f('notes')} />
         </Field>
       </div>
-    </Modal>
-  );
-}
-
-function PaymentLink({ b, onClose }: { b: any; onClose: () => void }) {
-  const toast = useToast();
-  const qc = useQueryClient();
-  const [amount, setAmount] = useState(String(b.balanceAmount));
-  const [wa, setWa] = useState(true);
-  const [res, setRes] = useState<any>(null);
-  const m = useMutation({
-    mutationFn: () => api.post<any>('/accounts/payment-links', { bookingId: b.id, amount: Number(amount), sendWhatsApp: wa }),
-    onSuccess: (r) => {
-      setRes(r);
-      qc.invalidateQueries({ queryKey: ['booking', b.id] });
-    },
-    onError: toast.error,
-  });
-  return (
-    <Modal open onClose={onClose} title="Razorpay payment link" size="sm">
-      {!res ? (
-        <div className="space-y-3">
-          <Field label="Amount (₹)">
-            <Input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} />
-          </Field>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" className="accent-forest" checked={wa} onChange={(e) => setWa(e.target.checked)} /> Send the link on WhatsApp
-          </label>
-          <Notice tone="info">Requires Razorpay to be connected in Settings → Integrations. The payment is recorded automatically when Razorpay confirms it.</Notice>
-          <button className="btn-primary w-full" disabled={!Number(amount) || m.isPending} onClick={() => m.mutate()}>
-            Create link
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <Notice tone="success">
-            Link created: <a href={res.link.shortUrl} target="_blank" rel="noreferrer" className="font-semibold underline">{res.link.shortUrl}</a>
-          </Notice>
-          {res.message && <SendResult result={res.message as SendResultData} label="WhatsApp message" />}
-          <button className="btn-ghost w-full" onClick={onClose}>
-            Close
-          </button>
-        </div>
-      )}
     </Modal>
   );
 }

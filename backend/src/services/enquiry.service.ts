@@ -341,25 +341,6 @@ export async function handleInboundWhatsApp(phoneE164: string, profileName: stri
   return { customer, enquiryId: e.id, createdEnquiry: true };
 }
 
-/** Creates an enquiry from a missed / inbound call on the toll-free IVR. */
-export async function handleMissedCall(phoneE164: string, meta: Record<string, unknown>) {
-  const { customer } = await findOrCreateCustomer({ name: 'Caller', phone: phoneE164 });
-  const open = await prisma.enquiry.findFirst({ where: { customerId: customer.id, status: { in: [...OPEN_STATUSES] }, deletedAt: null } });
-  if (open) {
-    await logActivity({ type: 'MISSED_CALL', title: 'Missed call on toll-free', enquiryId: open.id, customerId: customer.id, meta });
-    if (open.assignedToId) await notify(open.assignedToId, { type: 'MISSED_CALL', title: `Missed call from ${customer.name}`, body: customer.phone ?? '', link: `/enquiries/${open.id}` });
-    return { enquiryId: open.id, created: false };
-  }
-  const code = await nextEnquiryCode();
-  const assignedToId = await pickAssignee(null);
-  const e = await prisma.enquiry.create({
-    data: { code, customerId: customer.id, source: 'MISSED_CALL', formName: 'Toll-free / IVR', priority: 'HIGH', assignedToId, assignedAt: assignedToId ? new Date() : undefined, rawPayload: meta as object },
-  });
-  await logActivity({ type: 'CREATED', title: 'Missed call on toll-free 1800 number', enquiryId: e.id, customerId: customer.id, meta });
-  await onNewEnquiry(e.id);
-  return { enquiryId: e.id, created: true };
-}
-
 const TERMINAL: EnquiryStatus[] = ['LOST', 'NOT_INTERESTED', 'INVALID'];
 
 export async function changeStatus(

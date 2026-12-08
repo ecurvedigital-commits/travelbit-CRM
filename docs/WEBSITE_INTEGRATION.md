@@ -12,7 +12,6 @@ The key can only create enquiries, nothing else. It is visible in the website's 
 - a CORS allow-list (`PUBLIC_CORS_ORIGINS`)
 - a per-IP rate limit
 - honeypot fields
-- optional reCAPTCHA v3
 
 If the key leaks, revoke it and generate a new one.
 
@@ -23,8 +22,7 @@ Copy [`website-snippet/tb-crm.js`](website-snippet/tb-crm.js) to the site as `/j
 ```html
 <script src="/js/tb-crm.js" defer
         data-endpoint="https://crm.travelbitholidays.co/api/public/enquiries"
-        data-key="tbk_PASTE_KEY_HERE"
-        data-recaptcha-site-key=""></script>
+        data-key="tbk_PASTE_KEY_HERE"></script>
 ```
 
 What the script does:
@@ -75,10 +73,10 @@ The same Settings page shows, for each form, how many enquiries it has produced 
 
 ## 4. What the CRM does with a submission
 
-- **Spam filtering.** A filled honeypot field (`_hp`, `website_url`, or Web3Forms `botcheck`) is silently accepted and discarded. If **Require reCAPTCHA** is on, a token that is missing or scores low is rejected.
+- **Spam filtering.** A filled honeypot field (`_hp`, `website_url`, or Web3Forms `botcheck`) is silently accepted and discarded.
 - **Phone handling and merging.** The phone number is normalised to E.164 (+91 by default). A repeat enquiry from the same phone within the merge window (default 15 days) is added to the open enquiry instead of creating a duplicate.
 - **Assignment.** The enquiry is assigned by the configured rule (round robin, destination specialist or manual). The consultant gets an in-app notification, plus a WhatsApp alert if WhatsApp is connected.
-- **Attribution.** UTM, gclid, page URL and form id are stored on the enquiry. They drive the source, form, landing-page, campaign and Google Ads offline-conversion reports.
+- **Attribution.** UTM, gclid, page URL and form id are stored on the enquiry. They drive the source, form, landing-page, campaign and Google Ads source reports.
 
 ## 5. Direct API (for developers)
 
@@ -117,10 +115,6 @@ Responses:
 | Channel | Webhook URL | Signature |
 |---|---|---|
 | WhatsApp Cloud API | `GET/POST /api/webhooks/whatsapp` | `X-Hub-Signature-256` (App Secret); verify token for subscription |
-| Razorpay | `POST /api/webhooks/razorpay` | `X-Razorpay-Signature` (webhook secret) |
-| IVR / toll-free (Exotel, Knowlarity, MyOperator…) | `POST /api/webhooks/ivr` | `X-TB-Signature` = hex HMAC-SHA256(shared secret, raw body) |
 | Meta Lead Ads | `GET/POST /api/webhooks/meta-leads` | `X-Hub-Signature-256` |
-
-The IVR body format is `{ "event_id", "caller", "status": "missed" | "answered", "duration", "recording_url" }`.
 
 Every webhook is logged under **Settings → Webhook log**, with its signature result. A webhook that failed processing can be retried from there.

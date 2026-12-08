@@ -18,8 +18,6 @@ import { BUILTIN_FORMS } from '../services/formMapping';
 import { PROVIDERS, PROVIDER_FIELDS, publicView, saveCredentials, setStatus, type Provider } from '../integrations/registry';
 import { verifyWhatsApp } from '../integrations/whatsapp';
 import { verifySmtp } from '../integrations/email';
-import { verifyRazorpay } from '../integrations/razorpay';
-import { verifyRecaptchaConfig } from '../integrations/recaptcha';
 import { retryWebhook } from './webhooks.routes';
 
 const r = Router();
@@ -264,22 +262,16 @@ r.post(
   requirePermission('settings.system'),
   ah(async (req, res) => {
     const provider = req.params.provider as Provider;
+    if (!PROVIDERS.includes(provider)) throw notFound('Integration');
     const verifiers: Partial<Record<Provider, () => Promise<{ ok: boolean; detail: string }>>> = {
       whatsapp: verifyWhatsApp,
       smtp: verifySmtp,
-      razorpay: verifyRazorpay,
-      recaptcha: verifyRecaptchaConfig,
     };
     const fn = verifiers[provider];
     if (!fn) {
       return res.json({
         ok: false,
-        detail:
-          provider === 'ivr'
-            ? 'IVR is marked connected automatically when the first correctly signed webhook arrives.'
-            : provider === 'google_ads'
-              ? 'Google Ads offline conversions use the CSV export under Reports. API upload needs a developer token and OAuth (not configured).'
-              : 'Meta Lead Ads connects when its webhook verification succeeds.',
+        detail: 'Meta Lead Ads connects when its webhook verification succeeds.',
       });
     }
     const result = await fn();

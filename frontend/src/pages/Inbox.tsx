@@ -167,9 +167,9 @@ function ChannelNotice({ tab, on, canConfigure }: { tab: ChannelTab; on: boolean
         {!on && connect}
       </>
     );
-  } else if (tab.key === 'phone' && !on) {
+  } else if (tab.key === 'phone') {
     tone = 'info';
-    body = <>Call tracking (IVR) is not connected, so calls aren't logged automatically. Use <b>Call now</b>, then log the outcome below.</>;
+    body = <>Calls are made from your phone: use <b>Call now</b>, then log the outcome below so the team can see it.</>;
   }
   if (!body) return null;
   return (

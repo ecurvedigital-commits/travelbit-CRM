@@ -1,7 +1,7 @@
 import { prisma } from '../lib/prisma';
 import { decrypt, encrypt } from '../lib/crypto';
 
-export type Provider = 'whatsapp' | 'smtp' | 'razorpay' | 'ivr' | 'recaptcha' | 'google_ads' | 'meta_leads';
+export type Provider = 'whatsapp' | 'smtp' | 'meta_leads';
 
 /** Fields each provider needs. `secret: true` fields are never returned to the browser. */
 export const PROVIDER_FIELDS: Record<Provider, { key: string; label: string; secret?: boolean; optional?: boolean }[]> = {
@@ -20,24 +20,6 @@ export const PROVIDER_FIELDS: Record<Provider, { key: string; label: string; sec
     { key: 'user', label: 'Username' },
     { key: 'pass', label: 'Password / app password', secret: true },
     { key: 'from', label: 'From address (e.g. TravelBit Holidays <info@travelbitholidays.co.in>)' },
-  ],
-  razorpay: [
-    { key: 'keyId', label: 'Key ID' },
-    { key: 'keySecret', label: 'Key secret', secret: true },
-    { key: 'webhookSecret', label: 'Webhook secret', secret: true },
-  ],
-  ivr: [
-    { key: 'providerName', label: 'IVR provider (Exotel, Knowlarity, MyOperator…)' },
-    { key: 'sharedSecret', label: 'Webhook shared secret', secret: true },
-  ],
-  recaptcha: [
-    { key: 'siteKey', label: 'Site key' },
-    { key: 'secretKey', label: 'Secret key', secret: true },
-    { key: 'minScore', label: 'Minimum score (v3, e.g. 0.5)', optional: true },
-  ],
-  google_ads: [
-    { key: 'customerId', label: 'Google Ads customer ID' },
-    { key: 'conversionActionName', label: 'Offline conversion action name' },
   ],
   meta_leads: [
     { key: 'pageId', label: 'Facebook Page ID' },

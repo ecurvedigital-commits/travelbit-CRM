@@ -325,12 +325,12 @@ function ConnectedChannels({ collapsed }: { collapsed: boolean }) {
   });
   const { data: inboxStatus } = useQuery({
     queryKey: ['inbox', 'status'],
-    queryFn: () => api.get<{ whatsapp?: { status: string }; email?: { status: string }; ivr?: { status: string }; meta_leads?: { status: string } }>('/inbox/status'),
+    queryFn: () => api.get<{ whatsapp?: { status: string }; email?: { status: string }; meta_leads?: { status: string } }>('/inbox/status'),
     enabled: can('inbox.use'),
     staleTime: 60_000,
   });
 
-  const isConnected = (provider: 'whatsapp' | 'meta_leads' | 'smtp' | 'ivr') => {
+  const isConnected = (provider: 'whatsapp' | 'meta_leads' | 'smtp') => {
     if (integrations) return integrations.find((i) => i.provider === provider)?.status === 'CONNECTED';
     if (!inboxStatus) return false;
     if (provider === 'smtp') return inboxStatus.email?.status === 'CONNECTED';
@@ -346,8 +346,8 @@ function ConnectedChannels({ collapsed }: { collapsed: boolean }) {
     { key: 'instagram', label: 'Instagram', source: 'INSTAGRAM', connected: isConnected('meta_leads'), icon: <InstagramIcon /> },
     { key: 'facebook', label: 'Meta / Facebook', source: 'FACEBOOK', connected: isConnected('meta_leads'), icon: <FacebookIcon /> },
     { key: 'gmail', label: 'Gmail', source: 'EMAIL', connected: isConnected('smtp'), icon: <GmailIcon /> },
-    { key: 'phone', label: 'Phone Leads', source: 'CALL', connected: isConnected('ivr'), icon: <PhoneLeadsIcon /> },
-  ].map((ch) => ({ ...ch, active: ch.connected, selected: canChat && currentTab === ch.key }));
+    { key: 'phone', label: 'Phone Leads', source: 'CALL', connected: null, icon: <PhoneLeadsIcon /> }, // manual calls: no integration, no status dot
+  ].map((ch) => ({ ...ch, active: ch.connected as boolean | null, selected: canChat && currentTab === ch.key }));
 
   return (
     <div className="mt-4 border-t border-white/10 pt-4">
@@ -357,7 +357,7 @@ function ConnectedChannels({ collapsed }: { collapsed: boolean }) {
           <button
             key={ch.key}
             type="button"
-            title={`${canChat ? `Chat on ${ch.label}` : `View ${ch.label} leads`} (${ch.active ? 'Connected' : 'Not connected'})`}
+            title={`${canChat ? `Chat on ${ch.label}` : `View ${ch.label} leads`}${ch.active === null ? '' : ch.active ? ' (Connected)' : ' (Not connected)'}`}
             aria-current={ch.selected ? 'page' : undefined}
             onClick={() => nav(canChat ? `/inbox?tab=${ch.key}` : `/enquiries?source=${ch.source}`)}
             className={clsx(
@@ -368,7 +368,7 @@ function ConnectedChannels({ collapsed }: { collapsed: boolean }) {
           >
             <span className="relative grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-white shadow-sm transition-transform duration-200 group-hover:scale-105">
               {ch.icon}
-              {collapsed && (
+              {collapsed && ch.active !== null && (
                 <span
                   className={clsx(
                     'absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-forest',
@@ -380,12 +380,14 @@ function ConnectedChannels({ collapsed }: { collapsed: boolean }) {
             {!collapsed && (
               <>
                 <span className="flex-1 truncate">{ch.label}</span>
+                {ch.active !== null && (
                 <span
                   className={clsx(
                     'h-2 w-2 shrink-0 rounded-full transition-all',
                     ch.active ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]' : 'bg-white/25',
                   )}
                 />
+                )}
               </>
             )}
           </button>
