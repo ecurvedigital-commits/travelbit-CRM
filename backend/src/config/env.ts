@@ -1,0 +1,45 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().default(4000),
+  APP_URL: z.string().default('http://localhost:5173'),
+  API_URL: z.string().default('http://localhost:4000'),
+  CORS_ORIGINS: z.string().default('http://localhost:5173'),
+  PUBLIC_CORS_ORIGINS: z.string().default('https://travelbitholidays.co,https://www.travelbitholidays.co'),
+  DATABASE_URL: z.string().min(1),
+  JWT_ACCESS_SECRET: z.string().min(32),
+  JWT_REFRESH_SECRET: z.string().min(32),
+  ACCESS_TOKEN_TTL: z.string().default('15m'),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(30),
+  ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'ENCRYPTION_KEY must be 64 hex chars (32 bytes)'),
+  UPLOAD_DIR: z.string().default('./storage'),
+  JOBS_ENABLED: z
+    .string()
+    .default('true')
+    .transform((v) => v === 'true'),
+  WHATSAPP_VERIFY_TOKEN: z.string().optional(),
+  /**
+   * Number of reverse proxies in front of the API (Express "trust proxy"). It decides which
+   * X-Forwarded-For entry is the client IP that the rate limits key on.
+   * 1 = nginx only (default); 2 = TLS proxy (Caddy / load balancer) → nginx → API.
+   * Too low: every visitor shares the proxy's IP. Too high: clients can spoof their IP.
+   */
+  TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(1),
+});
+
+const parsed = schema.safeParse(process.env);
+if (!parsed.success) {
+  // eslint-disable-next-line no-console
+  console.error('Invalid environment configuration:', parsed.error.flatten().fieldErrors);
+  throw new Error('Invalid environment configuration – see .env.example');
+}
+
+export const env = parsed.data;
+export const isProd = env.NODE_ENV === 'production';
+export const splitList = (v: string) =>
+  v
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);

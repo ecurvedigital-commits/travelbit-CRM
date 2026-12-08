@@ -1,0 +1,49 @@
+export const inr = (n?: number | null) =>
+  n === null || n === undefined ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+
+export const inr2 = (n?: number | null) =>
+  n === null || n === undefined ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2 }).format(n);
+
+/** ₹12.5 L / ₹2.3 Cr */
+export function lakh(n?: number | null) {
+  if (n === null || n === undefined) return '—';
+  if (Math.abs(n) >= 1e7) return `₹${(n / 1e7).toFixed(2).replace(/\.?0+$/, '')} Cr`;
+  if (Math.abs(n) >= 1e5) return `₹${(n / 1e5).toFixed(2).replace(/\.?0+$/, '')} L`;
+  return inr(n);
+}
+
+export const date = (v?: string | Date | null) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+export const dateShort = (v?: string | Date | null) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '—');
+export const dateTime = (v?: string | Date | null) =>
+  v ? new Date(v).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+export const isoDate = (v?: string | Date | null) => (v ? new Date(v).toISOString().slice(0, 10) : '');
+export const localDateTimeInput = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+export function ago(v?: string | Date | null) {
+  if (!v) return '—';
+  const s = (Date.now() - new Date(v).getTime()) / 1000;
+  if (s < 0) {
+    const f = -s;
+    if (f < 3600) return `in ${Math.round(f / 60)}m`;
+    if (f < 86400) return `in ${Math.round(f / 3600)}h`;
+    return `in ${Math.round(f / 86400)}d`;
+  }
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+  return date(v);
+}
+
+export const humanize = (s?: string | null) => (s ? s.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : '—');
+export const telLink = (p?: string | null) => (p ? `tel:${p}` : undefined);
+export const waLink = (p?: string | null, text?: string) => (p ? `https://wa.me/${p.replace(/\D/g, '')}${text ? `?text=${encodeURIComponent(text)}` : ''}` : undefined);
+export const initials = (name?: string | null) =>
+  (name || '?')
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase())
+    .join('');
+
+/** Fills {{customerName}} for a quick reply; other placeholders stay visible for the consultant to edit. */
+export const renderVars = (body: string, name: string) => body.replace(/\{\{\s*customerName\s*\}\}/g, name.split(' ')[0]);

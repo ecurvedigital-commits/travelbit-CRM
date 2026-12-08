@@ -1,0 +1,1274 @@
+// TravelBit Holidays CRM – data model
+// Money is stored as Decimal(12,2) in INR. Soft delete via `deletedAt` on business entities.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum RoleKey {
+  SUPER_ADMIN
+  ADMIN
+  SALES_MANAGER
+  CONSULTANT
+  OPERATIONS
+  ACCOUNTS
+  PARTNER_AGENT
+}
+
+enum EnquirySource {
+  WEBSITE_FORM
+  WHATSAPP
+  WHATSAPP_CLICK
+  CALL
+  MISSED_CALL
+  GOOGLE_ADS
+  INSTAGRAM
+  FACEBOOK
+  META_LEAD_AD
+  REFERRAL
+  WALK_IN
+  EMAIL
+  PARTNER
+  OTHER
+}
+
+enum EnquiryStatus {
+  NEW
+  CONTACTED
+  REQUIREMENT_GATHERED
+  QUOTE_SENT
+  NEGOTIATION
+  ADVANCE_PENDING
+  BOOKED
+  LOST
+  NOT_INTERESTED
+  INVALID
+}
+
+enum LostReason {
+  PRICE_TOO_HIGH
+  BOOKED_ELSEWHERE
+  PLAN_POSTPONED
+  NOT_REACHABLE
+  DARSHAN_UNAVAILABLE
+  WEATHER_ROUTE_CLOSURE
+  OTHER
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum GroupSize {
+  SOLO
+  COUPLE
+  FAMILY_3_4
+  GROUP_5_8
+  LARGE_9_PLUS
+  FAMILY_WITH_SENIORS
+  FAMILY_WITH_KIDS
+  FRIENDS_6_PLUS
+  SENIOR_GROUP
+}
+
+enum HotelCategory {
+  BUDGET
+  STANDARD
+  DELUXE_3_STAR
+  LUXURY_4_STAR
+  LUXURY_5_STAR
+  SWISS_CAMP
+  HOUSEBOAT
+}
+
+enum Region {
+  UTTARAKHAND_CHAR_DHAM
+  HIMACHAL_KASHMIR
+  SOUTH_ASIA
+  SOUTH_EAST_ASIA
+  WEST_ASIA
+  AFRICA
+  EUROPE
+  OTHERS
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  VIEWED
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum ApprovalStatus {
+  NOT_REQUIRED
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum DiscountType {
+  NONE
+  PERCENT
+  FLAT
+}
+
+enum ServiceType {
+  HOTEL
+  TRANSPORT
+  DARSHAN_PASS
+  HELICOPTER
+  GUIDE
+  PERMIT
+  MEALS
+  ACTIVITY
+  GONDOLA
+  HOUSEBOAT
+  FLIGHT
+  TRAIN
+  INSURANCE
+  OTHER
+}
+
+enum BookingStatus {
+  CONFIRMED
+  VOUCHERED
+  ON_TRIP
+  COMPLETED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  FULLY_PAID
+  REFUNDED
+}
+
+enum ServiceStatus {
+  PENDING
+  REQUESTED
+  CONFIRMED
+  CANCELLED
+}
+
+enum PaymentMode {
+  UPI
+  BANK_TRANSFER
+  CARD
+  CASH
+  PAYMENT_GATEWAY
+  CHEQUE
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSED
+  REJECTED
+}
+
+enum SupplierType {
+  HOTEL
+  TRANSPORT
+  HELICOPTER
+  GUIDE
+  HOUSEBOAT
+  DMC_PARTNER
+  OTHER
+}
+
+enum PayableStatus {
+  OPEN
+  PARTIALLY_PAID
+  PAID
+}
+
+enum FollowUpType {
+  CALL
+  WHATSAPP
+  EMAIL
+  MEETING
+}
+
+enum FollowUpStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+}
+
+enum Channel {
+  WHATSAPP
+  EMAIL
+  CALL
+  SMS
+  NOTE
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+  INTERNAL
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  RECEIVED
+  NOT_SENT
+  LOGGED
+}
+
+enum ShareStatus {
+  SHARED
+  QUOTED
+  DECLINED
+  WITHDRAWN
+}
+
+enum AgentQuoteStatus {
+  SUBMITTED
+  SELECTED
+  REJECTED
+}
+
+enum CampaignPlatform {
+  GOOGLE_ADS
+  META
+  INSTAGRAM
+  FACEBOOK
+  OTHER
+}
+
+enum IntegrationStatus {
+  NOT_CONNECTED
+  CONNECTED
+  ERROR
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+  IGNORED
+}
+
+enum Shrine {
+  KEDARNATH
+  BADRINATH
+  GANGOTRI
+  YAMUNOTRI
+  HEMKUND_SAHIB
+}
+
+// ───────────────────────── Identity & access ─────────────────────────
+
+model Role {
+  id          String           @id @default(cuid())
+  key         RoleKey          @unique
+  name        String
+  description String?
+  permissions RolePermission[]
+  users       User[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  description String?
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model User {
+  id             String        @id @default(cuid())
+  name           String
+  email          String        @unique
+  phone          String?
+  whatsapp       String?
+  passwordHash   String
+  roleId         String
+  role           Role          @relation(fields: [roleId], references: [id])
+  isActive       Boolean       @default(true)
+  // destination ids this consultant specialises in (used by auto-assignment)
+  specialities   String[]      @default([])
+  acceptsLeads   Boolean       @default(true)
+  partnerAgentId String?       @unique
+  partnerAgent   PartnerAgent? @relation(fields: [partnerAgentId], references: [id])
+  lastLoginAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  deletedAt      DateTime?
+
+  refreshTokens       RefreshToken[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  assignedEnquiries   Enquiry[]          @relation("EnquiryAssignee")
+  consultantBookings  Booking[]          @relation("BookingConsultant")
+  opsBookings         Booking[]          @relation("BookingOps")
+  followUps           FollowUp[]         @relation("FollowUpAssignee")
+  createdFollowUps    FollowUp[]         @relation("FollowUpCreator")
+  quotationsCreated   Quotation[]        @relation("QuotationCreator")
+  quotationsApproved  Quotation[]        @relation("QuotationApprover")
+  paymentsReceived    Payment[]
+  messagesSent        Message[]
+  activities          Activity[]
+  savedFilters        SavedFilter[]
+  documents           Document[]
+  conversations       Conversation[]
+  refundsProcessed    Refund[]
+  enquirySharesMade   EnquiryShare[]
+  reviews             Review[]
+  followUpReschedules FollowUpReschedule[]
+
+  @@index([roleId])
+}
+
+model RefreshToken {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  familyId   String
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  replacedBy String?
+  userAgent  String?
+  ip         String?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  entity    String
+  entityId  String?
+  meta      Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  body      String?
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+}
+
+model SavedFilter {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  module    String
+  name      String
+  filters   Json
+  createdAt DateTime @default(now())
+
+  @@unique([userId, module, name])
+}
+
+// ───────────────────────── Customers ─────────────────────────
+
+model Customer {
+  id             String    @id @default(cuid())
+  name           String
+  phone          String?   @unique // E.164, e.g. +919876543210
+  whatsapp       String?
+  email          String?
+  city           String?
+  state          String?
+  country        String    @default("India")
+  language       String?
+  dob            DateTime? @db.Date
+  anniversary    DateTime? @db.Date
+  tags           String[]  @default([])
+  gstin          String?
+  lifetimeValue  Decimal   @default(0) @db.Decimal(12, 2)
+  marketingOptIn Boolean   @default(false)
+  optInAt        DateTime?
+  optOutAt       DateTime?
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  enquiries     Enquiry[]
+  travellers    Traveller[]
+  bookings      Booking[]
+  conversations Conversation[]
+  activities    Activity[]
+  reviews       Review[]
+  documents     Document[]
+  followUps     FollowUp[]
+
+  @@index([email])
+  @@index([name])
+}
+
+model Traveller {
+  id             String             @id @default(cuid())
+  customerId     String
+  customer       Customer           @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name           String
+  age            Int?
+  gender         String?
+  idType         String? // Aadhaar, Passport, PAN, Voter ID, Driving Licence
+  idNumberEnc    String? // AES-256-GCM encrypted
+  idNumberLast4  String?
+  medicalNotes   String? // e.g. needs oxygen, wheelchair
+  mealPreference String? // Jain, Satvik, Veg, Non-veg
+  isSaved        Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  bookings       BookingTraveller[]
+  documents      Document[]
+
+  @@index([customerId])
+}
+
+model Subscriber {
+  id         String    @id @default(cuid())
+  email      String    @unique
+  source     String?
+  pageUrl    String?
+  optedOutAt DateTime?
+  createdAt  DateTime  @default(now())
+}
+
+// ───────────────────────── Catalogue ─────────────────────────
+
+model Destination {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  slug        String    @unique
+  region      Region
+  description String?
+  coverImage  String?
+  isActive    Boolean   @default(true)
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  packages    Package[]
+  enquiries   Enquiry[]
+}
+
+model PackageCategory {
+  id       String    @id @default(cuid())
+  name     String    @unique
+  slug     String    @unique
+  packages Package[]
+}
+
+model DepartureCity {
+  id        String         @id @default(cuid())
+  name      String         @unique
+  sortOrder Int            @default(0)
+  isActive  Boolean        @default(true)
+  packages  Package[]
+  prices    PackagePrice[]
+}
+
+model PackageType {
+  id        String         @id @default(cuid())
+  name      String         @unique
+  sortOrder Int            @default(0)
+  isActive  Boolean        @default(true)
+  packages  Package[]
+  prices    PackagePrice[]
+}
+
+model Package {
+  id             String           @id @default(cuid())
+  name           String
+  slug           String           @unique
+  destinationId  String
+  destination    Destination      @relation(fields: [destinationId], references: [id])
+  categoryId     String?
+  category       PackageCategory? @relation(fields: [categoryId], references: [id])
+  nights         Int
+  days           Int
+  startingPrice  Decimal          @db.Decimal(12, 2)
+  priceConfirmed Boolean          @default(false) // false = taken from website, needs business confirmation
+  description    String?
+  tags           String[]         @default([])
+  highlights     String[]         @default([])
+  inclusions     String[]         @default([])
+  exclusions     String[]         @default([])
+  season         String?
+  coverImage     String?
+  isInternational Boolean         @default(false)
+  isActive       Boolean          @default(true)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  deletedAt      DateTime?
+
+  departureCities DepartureCity[]
+  packageTypes    PackageType[]
+  itineraryDays   PackageDay[]
+  prices          PackagePrice[]
+  enquiries       Enquiry[]
+  quotations      Quotation[]
+  bookings        Booking[]
+  reviews         Review[]
+
+  @@index([destinationId])
+  @@index([isActive])
+}
+
+model PackageDay {
+  id          String  @id @default(cuid())
+  packageId   String
+  package     Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  dayNumber   Int
+  title       String
+  description String?
+  overnightAt String?
+  meals       String? // e.g. "B, D"
+
+  @@unique([packageId, dayNumber])
+}
+
+model PackagePrice {
+  id              String         @id @default(cuid())
+  packageId       String
+  package         Package        @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  packageTypeId   String
+  packageType     PackageType    @relation(fields: [packageTypeId], references: [id])
+  departureCityId String?
+  departureCity   DepartureCity? @relation(fields: [departureCityId], references: [id])
+  seasonLabel     String? // e.g. "Peak (May–Jun)"
+  validFrom       DateTime?      @db.Date
+  validTo         DateTime?      @db.Date
+  pricePerPerson  Decimal        @db.Decimal(12, 2)
+
+  @@index([packageId])
+}
+
+model YatraSeason {
+  id          String   @id @default(cuid())
+  year        Int
+  shrine      Shrine
+  openingDate DateTime @db.Date
+  closingDate DateTime @db.Date
+  notes       String?
+
+  @@unique([year, shrine])
+}
+
+// ───────────────────────── Enquiries ─────────────────────────
+
+model Enquiry {
+  id                  String         @id @default(cuid())
+  code                String         @unique // TB-ENQ-000123
+  customerId          String?
+  customer            Customer?      @relation(fields: [customerId], references: [id])
+  isStub              Boolean        @default(false) // WhatsApp click with no phone yet
+  source              EnquirySource
+  formId              String?
+  formName            String?
+  sourcePageUrl       String?
+  referrer            String?
+  utmSource           String?
+  utmMedium           String?
+  utmCampaign         String?
+  utmTerm             String?
+  utmContent          String?
+  gclid               String?
+  fbclid              String?
+  campaignId          String?
+  campaign            Campaign?      @relation(fields: [campaignId], references: [id])
+  destinationId       String?
+  destination         Destination?   @relation(fields: [destinationId], references: [id])
+  packageId           String?
+  package             Package?       @relation(fields: [packageId], references: [id])
+  packageInterest     String? // raw package text as submitted
+  travelDateText      String? // free text: "May 2026 or 15th June"
+  travelDate          DateTime?      @db.Date
+  travelMonth         String? // YYYY-MM when parseable
+  durationText        String?
+  paxCount            Int?
+  groupSize           GroupSize?
+  adults              Int?
+  children            Int?
+  seniors             Int?
+  departureCity       String?
+  budget              Decimal?       @db.Decimal(12, 2)
+  hotelCategory       HotelCategory?
+  packageTypePref     String?
+  specialRequirements String?
+  status              EnquiryStatus  @default(NEW)
+  priority            Priority       @default(MEDIUM)
+  assignedToId        String?
+  assignedTo          User?          @relation("EnquiryAssignee", fields: [assignedToId], references: [id])
+  assignedAt          DateTime?
+  nextFollowUpAt      DateTime?
+  lastActivityAt      DateTime       @default(now())
+  firstResponseAt     DateTime?
+  lostReason          LostReason?
+  lostNote            String?
+  consentMarketing    Boolean        @default(false)
+  rawPayload          Json?
+  mergeCount          Int            @default(0)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  deletedAt           DateTime?
+
+  quotations  Quotation[]
+  bookings    Booking[]
+  followUps   FollowUp[]
+  activities  Activity[]
+  shares      EnquiryShare[]
+  agentQuotes AgentQuote[]
+  documents   Document[]
+
+  @@index([status])
+  @@index([assignedToId])
+  @@index([customerId])
+  @@index([createdAt])
+  @@index([source])
+  @@index([destinationId])
+  @@index([nextFollowUpAt])
+  @@index([utmCampaign])
+}
+
+model SearchIntent {
+  id          String   @id @default(cuid())
+  formId      String
+  pageUrl     String?
+  destination String?
+  duration    String?
+  payload     Json
+  utmSource   String?
+  utmCampaign String?
+  gclid       String?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// ───────────────────────── Quotations ─────────────────────────
+
+model Quotation {
+  id                 String          @id @default(cuid())
+  code               String          @unique // TB-QT-000045-v2
+  enquiryId          String
+  enquiry            Enquiry         @relation(fields: [enquiryId], references: [id])
+  version            Int
+  packageId          String?
+  package            Package?        @relation(fields: [packageId], references: [id])
+  title              String
+  travelStart        DateTime?       @db.Date
+  travelEnd          DateTime?       @db.Date
+  adults             Int             @default(2)
+  children           Int             @default(0)
+  hotelCategory      HotelCategory?
+  departureCity      String?
+  isInternational    Boolean         @default(false)
+  subtotalCost       Decimal         @default(0) @db.Decimal(12, 2)
+  subtotalSell       Decimal         @default(0) @db.Decimal(12, 2)
+  markupPct          Decimal         @default(0) @db.Decimal(5, 2)
+  discountType       DiscountType    @default(NONE)
+  discountValue      Decimal         @default(0) @db.Decimal(12, 2)
+  discountAmount     Decimal         @default(0) @db.Decimal(12, 2)
+  discountPct        Decimal         @default(0) @db.Decimal(5, 2)
+  taxableAmount      Decimal         @default(0) @db.Decimal(12, 2)
+  gstPct             Decimal         @default(5) @db.Decimal(5, 2)
+  gstAmount          Decimal         @default(0) @db.Decimal(12, 2)
+  tcsPct             Decimal         @default(0) @db.Decimal(5, 2)
+  tcsAmount          Decimal         @default(0) @db.Decimal(12, 2)
+  grandTotal         Decimal         @default(0) @db.Decimal(12, 2)
+  marginAmount       Decimal         @default(0) @db.Decimal(12, 2)
+  itinerary          Json? // [{dayNumber,title,description,overnightAt,meals}]
+  inclusions         String[]        @default([])
+  exclusions         String[]        @default([])
+  terms              String?
+  paymentTerms       String?
+  cancellationPolicy String?
+  validUntil         DateTime?
+  status             QuotationStatus @default(DRAFT)
+  approvalStatus     ApprovalStatus  @default(NOT_REQUIRED)
+  approvedById       String?
+  approvedBy         User?           @relation("QuotationApprover", fields: [approvedById], references: [id])
+  approvedAt         DateTime?
+  sentAt             DateTime?
+  sentVia            String[]        @default([])
+  viewToken          String          @unique
+  viewedAt           DateTime?
+  viewCount          Int             @default(0)
+  acceptedAt         DateTime?
+  rejectedAt         DateTime?
+  sourceAgentQuoteId String?         @unique
+  sourceAgentQuote   AgentQuote?     @relation(fields: [sourceAgentQuoteId], references: [id])
+  createdById        String
+  createdBy          User            @relation("QuotationCreator", fields: [createdById], references: [id])
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  deletedAt          DateTime?
+
+  items   QuotationItem[]
+  booking Booking?
+
+  @@unique([enquiryId, version])
+  @@index([status])
+}
+
+model QuotationItem {
+  id          String      @id @default(cuid())
+  quotationId String
+  quotation   Quotation   @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  type        ServiceType
+  description String
+  dayNumber   Int?
+  quantity    Decimal     @default(1) @db.Decimal(10, 2)
+  unitCost    Decimal     @default(0) @db.Decimal(12, 2)
+  unitSell    Decimal     @default(0) @db.Decimal(12, 2)
+  totalCost   Decimal     @default(0) @db.Decimal(12, 2)
+  totalSell   Decimal     @default(0) @db.Decimal(12, 2)
+  supplierId  String?
+  supplier    Supplier?   @relation(fields: [supplierId], references: [id])
+  sortOrder   Int         @default(0)
+}
+
+// ───────────────────────── Bookings & operations ─────────────────────────
+
+model Booking {
+  id                    String        @id @default(cuid())
+  code                  String        @unique // TB-BKG-000045
+  enquiryId             String?
+  enquiry               Enquiry?      @relation(fields: [enquiryId], references: [id])
+  quotationId           String?       @unique
+  quotation             Quotation?    @relation(fields: [quotationId], references: [id])
+  customerId            String
+  customer              Customer      @relation(fields: [customerId], references: [id])
+  packageId             String?
+  package               Package?      @relation(fields: [packageId], references: [id])
+  title                 String
+  startDate             DateTime      @db.Date
+  endDate               DateTime      @db.Date
+  paxCount              Int
+  totalAmount           Decimal       @db.Decimal(12, 2)
+  paidAmount            Decimal       @default(0) @db.Decimal(12, 2)
+  refundedAmount        Decimal       @default(0) @db.Decimal(12, 2)
+  balanceAmount         Decimal       @db.Decimal(12, 2)
+  costAmount            Decimal       @default(0) @db.Decimal(12, 2)
+  status                BookingStatus @default(CONFIRMED)
+  paymentStatus         PaymentStatus @default(UNPAID)
+  consultantId          String?
+  consultant            User?         @relation("BookingConsultant", fields: [consultantId], references: [id])
+  opsUserId             String?
+  opsUser               User?         @relation("BookingOps", fields: [opsUserId], references: [id])
+  departureCity         String?
+  pickupPoint           String?
+  pickupTime            String?
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  notes                 String?
+  cancelledAt           DateTime?
+  cancellationReason    String?
+  cancellationCharge    Decimal?      @db.Decimal(12, 2)
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+  deletedAt             DateTime?
+
+  travellers   BookingTraveller[]
+  services     BookingService[]
+  payments     Payment[]
+  paymentLinks PaymentLink[]
+  refunds      Refund[]
+  invoices     Invoice[]
+  payables     SupplierPayable[]
+  followUps    FollowUp[]
+  activities   Activity[]
+  review       Review?
+  documents    Document[]
+
+  @@index([status])
+  @@index([startDate])
+  @@index([customerId])
+  @@index([consultantId])
+}
+
+model BookingTraveller {
+  bookingId   String
+  travellerId String
+  booking     Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  traveller   Traveller @relation(fields: [travellerId], references: [id], onDelete: Cascade)
+  isLead      Boolean   @default(false)
+
+  @@id([bookingId, travellerId])
+}
+
+model BookingService {
+  id             String            @id @default(cuid())
+  bookingId      String
+  booking        Booking           @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  supplierId     String?
+  supplier       Supplier?         @relation(fields: [supplierId], references: [id])
+  type           ServiceType
+  dayNumber      Int?
+  serviceDate    DateTime?         @db.Date
+  endDate        DateTime?         @db.Date
+  description    String
+  location       String?
+  confirmationNo String?
+  status         ServiceStatus     @default(PENDING)
+  costAmount     Decimal           @default(0) @db.Decimal(12, 2)
+  driverName     String?
+  driverPhone    String?
+  vehicleNo      String?
+  slotTime       String?
+  voucherNo      String?           @unique
+  voucherIssuedAt DateTime?
+  notes          String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  payables       SupplierPayable[]
+
+  @@index([bookingId])
+  @@index([serviceDate])
+  @@index([type, status])
+}
+
+model Payment {
+  id               String      @id @default(cuid())
+  bookingId        String
+  booking          Booking     @relation(fields: [bookingId], references: [id])
+  amount           Decimal     @db.Decimal(12, 2)
+  mode             PaymentMode
+  reference        String? // UTR / txn id
+  paidAt           DateTime
+  receivedById     String?
+  receivedBy       User?       @relation(fields: [receivedById], references: [id])
+  receiptNo        String      @unique
+  notes            String?
+  gatewayPaymentId String?     @unique
+  isVoid           Boolean     @default(false)
+  voidReason       String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([bookingId])
+  @@index([paidAt])
+}
+
+model PaymentLink {
+  id             String   @id @default(cuid())
+  bookingId      String
+  booking        Booking  @relation(fields: [bookingId], references: [id])
+  provider       String // razorpay | payu
+  amount         Decimal  @db.Decimal(12, 2)
+  providerLinkId String   @unique
+  shortUrl       String
+  status         String   @default("created")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model Refund {
+  id                 String       @id @default(cuid())
+  bookingId          String
+  booking            Booking      @relation(fields: [bookingId], references: [id])
+  amount             Decimal      @db.Decimal(12, 2)
+  cancellationCharge Decimal      @default(0) @db.Decimal(12, 2)
+  reason             String?
+  mode               PaymentMode?
+  reference          String?
+  status             RefundStatus @default(PENDING)
+  processedAt        DateTime?
+  processedById      String?
+  processedBy        User?        @relation(fields: [processedById], references: [id])
+  createdAt          DateTime     @default(now())
+}
+
+model Invoice {
+  id            String   @id @default(cuid())
+  number        String   @unique // TB/2026-27/0001
+  bookingId     String
+  booking       Booking  @relation(fields: [bookingId], references: [id])
+  issuedAt      DateTime @default(now())
+  placeOfSupply String?
+  customerGstin String?
+  taxableAmount Decimal  @db.Decimal(12, 2)
+  cgst          Decimal  @default(0) @db.Decimal(12, 2)
+  sgst          Decimal  @default(0) @db.Decimal(12, 2)
+  igst          Decimal  @default(0) @db.Decimal(12, 2)
+  tcs           Decimal  @default(0) @db.Decimal(12, 2)
+  total         Decimal  @db.Decimal(12, 2)
+  isCancelled   Boolean  @default(false)
+}
+
+model Supplier {
+  id              String            @id @default(cuid())
+  name            String
+  type            SupplierType
+  contactPerson   String?
+  phone           String?
+  email           String?
+  city            String?
+  gstin           String?
+  rateNotes       String?
+  bankDetailsEnc  String?
+  isActive        Boolean           @default(true)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  deletedAt       DateTime?
+  services        BookingService[]
+  payables        SupplierPayable[]
+  quotationItems  QuotationItem[]
+
+  @@index([type])
+}
+
+model SupplierPayable {
+  id               String          @id @default(cuid())
+  supplierId       String
+  supplier         Supplier        @relation(fields: [supplierId], references: [id])
+  bookingId        String?
+  booking          Booking?        @relation(fields: [bookingId], references: [id])
+  bookingServiceId String?
+  bookingService   BookingService? @relation(fields: [bookingServiceId], references: [id])
+  amount           Decimal         @db.Decimal(12, 2)
+  paidAmount       Decimal         @default(0) @db.Decimal(12, 2)
+  dueDate          DateTime?       @db.Date
+  status           PayableStatus   @default(OPEN)
+  reference        String?
+  paidAt           DateTime?
+  notes            String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([supplierId, status])
+}
+
+// ───────────────────────── Partner agents (marketplace) ─────────────────────────
+
+model PartnerAgent {
+  id          String         @id @default(cuid())
+  companyName String
+  contactName String
+  phone       String?
+  email       String         @unique
+  city        String?
+  specialities String[]      @default([])
+  isActive    Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  user        User?
+  shares      EnquiryShare[]
+  quotes      AgentQuote[]
+}
+
+model EnquiryShare {
+  id             String       @id @default(cuid())
+  enquiryId      String
+  enquiry        Enquiry      @relation(fields: [enquiryId], references: [id])
+  partnerAgentId String
+  partnerAgent   PartnerAgent @relation(fields: [partnerAgentId], references: [id])
+  sharedById     String
+  sharedBy       User         @relation(fields: [sharedById], references: [id])
+  status         ShareStatus  @default(SHARED)
+  sharedAt       DateTime     @default(now())
+
+  @@unique([enquiryId, partnerAgentId])
+}
+
+model AgentQuote {
+  id             String           @id @default(cuid())
+  enquiryId      String
+  enquiry        Enquiry          @relation(fields: [enquiryId], references: [id])
+  partnerAgentId String
+  partnerAgent   PartnerAgent     @relation(fields: [partnerAgentId], references: [id])
+  totalAmount    Decimal          @db.Decimal(12, 2)
+  hotelCategory  HotelCategory?
+  vehicle        String?
+  inclusions     String[]         @default([])
+  exclusions     String[]         @default([])
+  itinerary      String?
+  validUntil     DateTime?
+  notes          String?
+  status         AgentQuoteStatus @default(SUBMITTED)
+  rating         Int? // consultant's rating of this quote 1-5
+  submittedAt    DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  quotation      Quotation?
+
+  @@unique([enquiryId, partnerAgentId])
+}
+
+// ───────────────────────── Follow-ups, conversations, activity ─────────────────────────
+
+model FollowUp {
+  id              String               @id @default(cuid())
+  enquiryId       String?
+  enquiry         Enquiry?             @relation(fields: [enquiryId], references: [id])
+  bookingId       String?
+  booking         Booking?             @relation(fields: [bookingId], references: [id])
+  customerId      String?
+  customer        Customer?            @relation(fields: [customerId], references: [id])
+  type            FollowUpType
+  title           String?
+  notes           String?
+  dueAt           DateTime
+  assignedToId    String
+  assignedTo      User                 @relation("FollowUpAssignee", fields: [assignedToId], references: [id])
+  createdById     String?
+  createdBy       User?                @relation("FollowUpCreator", fields: [createdById], references: [id])
+  status          FollowUpStatus       @default(PENDING)
+  outcome         String?
+  completedAt     DateTime?
+  rescheduleCount Int                  @default(0)
+  reminderSentAt  DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  reschedules     FollowUpReschedule[]
+
+  @@index([assignedToId, status, dueAt])
+  @@index([enquiryId])
+}
+
+model FollowUpReschedule {
+  id         String   @id @default(cuid())
+  followUpId String
+  followUp   FollowUp @relation(fields: [followUpId], references: [id], onDelete: Cascade)
+  fromAt     DateTime
+  toAt       DateTime
+  reason     String?
+  byId       String?
+  by         User?    @relation(fields: [byId], references: [id])
+  createdAt  DateTime @default(now())
+}
+
+model Conversation {
+  id            String    @id @default(cuid())
+  customerId    String
+  customer      Customer  @relation(fields: [customerId], references: [id])
+  channel       Channel
+  externalId    String? // WhatsApp wa_id / email address
+  assignedToId  String?
+  assignedTo    User?     @relation(fields: [assignedToId], references: [id])
+  unreadCount   Int       @default(0)
+  lastMessageAt DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  messages      Message[]
+
+  @@unique([customerId, channel])
+  @@index([lastMessageAt])
+}
+
+model Message {
+  id             String           @id @default(cuid())
+  conversationId String
+  conversation   Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  direction      MessageDirection
+  channel        Channel
+  body           String
+  subject        String?
+  templateName   String?
+  mediaUrl       String?
+  status         MessageStatus
+  externalId     String?          @unique
+  error          String?
+  fallbackUrl    String? // wa.me link when API not connected
+  meta           Json? // call duration, recording url…
+  sentById       String?
+  sentBy         User?            @relation(fields: [sentById], references: [id])
+  deliveredAt    DateTime?
+  readAt         DateTime?
+  createdAt      DateTime         @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model MessageTemplate {
+  id             String   @id @default(cuid())
+  key            String   @unique
+  name           String
+  channel        Channel
+  category       String
+  subject        String?
+  body           String // supports {{customerName}}, {{packageName}}, …
+  waTemplateName String? // approved Meta template name, if any
+  waLanguage     String   @default("en")
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model Activity {
+  id         String    @id @default(cuid())
+  enquiryId  String?
+  enquiry    Enquiry?  @relation(fields: [enquiryId], references: [id])
+  bookingId  String?
+  booking    Booking?  @relation(fields: [bookingId], references: [id])
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  type       String // STATUS_CHANGE, NOTE, QUOTE_SENT, PAYMENT, ASSIGNED, MERGED, …
+  title      String
+  meta       Json?
+  userId     String?
+  user       User?     @relation(fields: [userId], references: [id])
+  createdAt  DateTime  @default(now())
+
+  @@index([enquiryId, createdAt])
+  @@index([bookingId, createdAt])
+  @@index([customerId, createdAt])
+}
+
+model Document {
+  id           String     @id @default(cuid())
+  enquiryId    String?
+  enquiry      Enquiry?   @relation(fields: [enquiryId], references: [id])
+  bookingId    String?
+  booking      Booking?   @relation(fields: [bookingId], references: [id])
+  customerId   String?
+  customer     Customer?  @relation(fields: [customerId], references: [id])
+  travellerId  String?
+  traveller    Traveller? @relation(fields: [travellerId], references: [id])
+  kind         String // ID_PROOF, TICKET, VOUCHER, OTHER
+  name         String
+  mimeType     String
+  sizeBytes    Int
+  storagePath  String
+  encrypted    Boolean    @default(false)
+  uploadedById String?
+  uploadedBy   User?      @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime   @default(now())
+}
+
+// ───────────────────────── Marketing, reviews, website ─────────────────────────
+
+model Campaign {
+  id          String           @id @default(cuid())
+  name        String
+  platform    CampaignPlatform
+  utmCampaign String?          @unique
+  startDate   DateTime?        @db.Date
+  endDate     DateTime?        @db.Date
+  spend       Decimal          @default(0) @db.Decimal(12, 2)
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  enquiries   Enquiry[]
+}
+
+model Review {
+  id           String    @id @default(cuid())
+  bookingId    String    @unique
+  booking      Booking   @relation(fields: [bookingId], references: [id])
+  customerId   String
+  customer     Customer  @relation(fields: [customerId], references: [id])
+  packageId    String?
+  package      Package?  @relation(fields: [packageId], references: [id])
+  consultantId String?
+  consultant   User?     @relation(fields: [consultantId], references: [id])
+  token        String    @unique
+  rating       Int?
+  comment      String?
+  requestedAt  DateTime  @default(now())
+  submittedAt  DateTime?
+  flagged      Boolean   @default(false)
+  resolvedAt   DateTime?
+  resolution   String?
+}
+
+model Website {
+  id         String   @id @default(cuid())
+  name       String
+  domain     String
+  keyPrefix  String
+  apiKeyHash String   @unique
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+}
+
+model WebsiteForm {
+  id                 String   @id @default(cuid())
+  formKey            String   @unique
+  name               String
+  pageUrl            String?
+  kind               String // ENQUIRY | SEARCH_INTENT | NEWSLETTER | WHATSAPP_CLICK
+  defaultDestination String? // destination slug
+  fieldMap           Json // { websiteField: enquiryField }
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+// ───────────────────────── System ─────────────────────────
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model IntegrationCredential {
+  id             String            @id @default(cuid())
+  provider       String            @unique // whatsapp | smtp | razorpay | ivr | google_ads | meta_leads | recaptcha
+  configEnc      String // AES-256-GCM encrypted JSON
+  status         IntegrationStatus @default(NOT_CONNECTED)
+  lastVerifiedAt DateTime?
+  lastError      String?
+  updatedAt      DateTime          @updatedAt
+}
+
+model WebhookEvent {
+  id             String        @id @default(cuid())
+  provider       String
+  eventId        String
+  type           String?
+  payload        Json
+  signatureValid Boolean
+  status         WebhookStatus @default(RECEIVED)
+  attempts       Int           @default(0)
+  error          String?
+  createdAt      DateTime      @default(now())
+  processedAt    DateTime?
+
+  @@unique([provider, eventId])
+  @@index([status])
+}
+
+model Counter {
+  key   String @id
+  value Int    @default(0)
+}

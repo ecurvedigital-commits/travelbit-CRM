@@ -1,0 +1,23 @@
+# dependencies & builds
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# secrets — never commit
+.env
+.env.*
+!.env.example
+!.env.docker.example
+
+# local data
+backend/.pgdata/
+backend/storage/
+storage/
+
+# logs / OS / editor
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

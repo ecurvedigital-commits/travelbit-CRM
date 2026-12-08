@@ -1,0 +1,111 @@
+import express from 'express';
+import helmet from 'helmet';
+import cors from 'cors';
+import cookieParser from 'cookie-parser';
+import pinoHttp from 'pino-http';
+import swaggerUi from 'swagger-ui-express';
+import { env, splitList } from './config/env';
+import { logger } from './lib/logger';
+import { prisma } from './lib/prisma';
+import { authenticate, requirePermission } from './middleware/auth';
+import { errorHandler, notFoundHandler } from './middleware/error';
+import { apiLimiter, webhookLimiter } from './middleware/rateLimits';
+import { openapi } from './docs/openapi';
+import { serialize } from './lib/money';
+
+import authRoutes from './routes/auth.routes';
+import publicRoutes from './routes/public.routes';
+import webhookRoutes from './routes/webhooks.routes';
+import enquiryRoutes from './routes/enquiries.routes';
+import customerRoutes from './routes/customers.routes';
+import catalogueRoutes from './routes/catalogue.routes';
+import quotationRoutes from './routes/quotations.routes';
+import bookingRoutes from './routes/bookings.routes';
+import paymentRoutes from './routes/payments.routes';
+import supplierRoutes from './routes/suppliers.routes';
+import followUpRoutes from './routes/followups.routes';
+import inboxRoutes from './routes/inbox.routes';
+import agentRoutes, { portalRouter } from './routes/agents.routes';
+import reviewRoutes from './routes/reviews.routes';
+import dashboardRoutes from './routes/dashboard.routes';
+import reportRoutes from './routes/reports.routes';
+import settingsRoutes from './routes/settings.routes';
+import miscRoutes from './routes/misc.routes';
+
+export function createApp() {
+  const app = express();
+  app.set('trust proxy', env.TRUST_PROXY); // hops of nginx / TLS proxy in front – see env.ts
+  app.disable('x-powered-by');
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", "'unsafe-inline'"], // swagger-ui inline bootstrap
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:', 'https:'],
+        },
+      },
+      crossOriginResourcePolicy: { policy: 'same-site' },
+    }),
+  );
+  if (env.NODE_ENV !== 'test') app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/api/health' } }));
+
+  // Keep the raw body for webhook signature verification.
+  const rawSaver = (req: express.Request, _res: express.Response, buf: Buffer) => {
+    req.rawBody = buf;
+  };
+  app.use(express.json({ limit: '1mb', verify: rawSaver }));
+  app.use(express.urlencoded({ extended: false, limit: '256kb', verify: rawSaver }));
+  app.use(cookieParser());
+  // Money is Prisma.Decimal internally; every JSON response sends plain numbers.
+  app.use((_req, res, next) => {
+    const original = res.json.bind(res);
+    res.json = (body?: unknown) => original(serialize(body));
+    next();
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.json({ status: 'ok', db: 'ok', time: new Date().toISOString() });
+    } catch {
+      res.status(503).json({ status: 'degraded', db: 'unreachable' });
+    }
+  });
+
+  // Public (website) – own CORS allow-list; text/plain allowed for no-preflight beacons.
+  const publicCors = cors({ origin: splitList(env.PUBLIC_CORS_ORIGINS), methods: ['GET', 'POST', 'OPTIONS'], allowedHeaders: ['Content-Type', 'X-Api-Key'], maxAge: 86_400 });
+  app.use('/api/public', publicCors, express.text({ type: 'text/plain', limit: '64kb' }), publicRoutes);
+  app.use('/api/webhooks', webhookLimiter, webhookRoutes);
+
+  // Staff API
+  app.use('/api', cors({ origin: splitList(env.CORS_ORIGINS), credentials: true }));
+  app.use('/api', apiLimiter);
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openapi, { customSiteTitle: 'TravelBit CRM API' }));
+  app.get('/api/openapi.json', (_req, res) => res.json(openapi));
+  app.use('/api/auth', authRoutes);
+
+  app.use('/api', authenticate);
+  app.use('/api/portal', portalRouter);
+  app.use('/api/dashboard', dashboardRoutes);
+  app.use('/api/enquiries', enquiryRoutes);
+  app.use('/api/customers', customerRoutes);
+  app.use('/api/catalogue', catalogueRoutes);
+  app.use('/api/quotations', quotationRoutes);
+  app.use('/api/bookings', bookingRoutes);
+  app.use('/api/accounts', paymentRoutes);
+  app.use('/api/suppliers', supplierRoutes);
+  app.use('/api/follow-ups', followUpRoutes);
+  app.use('/api/inbox', inboxRoutes);
+  app.use('/api/marketplace', agentRoutes);
+  app.use('/api/reviews', reviewRoutes);
+  app.use('/api/reports', reportRoutes);
+  app.use('/api/settings', settingsRoutes);
+  app.use('/api', requirePermission('dashboard.read', 'agent.portal'), miscRoutes);
+
+  app.use('/api', notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}
