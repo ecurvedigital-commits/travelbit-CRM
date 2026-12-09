@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { createContext, forwardRef, useCallback, useContext, useEffect, useState, type ReactNode, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle, Inbox as InboxIcon } from 'lucide-react';
@@ -207,11 +207,18 @@ export function Field({ label, hint, error, children, className }: { label?: Rea
   );
 }
 
-export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => <input {...p} className={clsx('input', p.className)} />;
-export const Textarea = (p: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea rows={3} {...p} className={clsx('input', p.className)} />;
-export function Select({ options, placeholder, ...p }: SelectHTMLAttributes<HTMLSelectElement> & { options: readonly (readonly [string, string])[] | { value: string; label: string }[]; placeholder?: string }) {
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(p, ref) {
+  return <input ref={ref} {...p} className={clsx('input', p.className)} />;
+});
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(p, ref) {
+  return <textarea ref={ref} rows={3} {...p} className={clsx('input', p.className)} />;
+});
+export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement> & { options: readonly (readonly [string, string])[] | { value: string; label: string }[]; placeholder?: string }>(function Select(
+  { options, placeholder, ...p },
+  ref,
+) {
   return (
-    <select {...p} className={clsx('input pr-8', p.className)}>
+    <select ref={ref} {...p} className={clsx('input pr-8', p.className)}>
       {placeholder !== undefined && <option value="">{placeholder}</option>}
       {options.map((o) => {
         const [v, l] = Array.isArray(o) ? o : [(o as { value: string }).value, (o as { label: string }).label];
@@ -223,7 +230,7 @@ export function Select({ options, placeholder, ...p }: SelectHTMLAttributes<HTML
       })}
     </select>
   );
-}
+});
 
 /* ───────── Modal ───────── */
 export function Modal({ open, onClose, title, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl' }) {

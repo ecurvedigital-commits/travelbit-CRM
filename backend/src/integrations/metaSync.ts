@@ -1,0 +1,129 @@
+import { prisma } from '../lib/prisma';
+import { graphWithPage, pageConfig, senderProfile, type InstagramConfig } from './meta';
+import { getCredentials } from './registry';
+import { normaliseSubmission } from '../services/formMapping';
+import { createEnquiryFromSubmission, handleInboundSocial } from '../services/enquiry.service';
+import { getConversation } from '../services/messaging.service';
+
+interface GraphLead {
+  id: string;
+  created_time?: string;
+  campaign_name?: string;
+  ad_name?: string;
+  platform?: string;
+  field_data?: { name: string; values: string[] }[];
+}
+
+interface GraphMessage {
+  id: string;
+  message?: string;
+  created_time?: string;
+  from?: { id: string; name?: string; username?: string };
+}
+
+interface GraphConversation {
+  id: string;
+  updated_time?: string;
+  participants?: { data?: { id: string; name?: string; username?: string }[] };
+  messages?: { data?: GraphMessage[] };
+}
+
+/** Pulls historical Facebook & Instagram Lead Ad submissions for the connected Page. */
+export async function syncMetaLeads(): Promise<{ forms: number; imported: number; skipped: number }> {
+  const page = await pageConfig();
+  if (!page?.pageId) throw new Error('Facebook Page not configured');
+
+  const formsRes = await graphWithPage<{ data?: { id: string; name?: string }[] }>(`/${page.pageId}/leadgen_forms?fields=id,name&limit=25`);
+  const forms = formsRes.data ?? [];
+  let imported = 0;
+  let skipped = 0;
+
+  for (const form of forms) {
+    const leadsRes = await graphWithPage<{ data?: GraphLead[] }>(
+      `/${form.id}/leads?fields=id,created_time,field_data,campaign_name,ad_name,platform&limit=50`,
+    );
+    for (const lead of leadsRes.data ?? []) {
+      const exists = await prisma.webhookEvent.findUnique({ where: { provider_eventId: { provider: 'meta_leads', eventId: lead.id } } });
+      if (exists) {
+        skipped++;
+        continue;
+      }
+      if (!lead.field_data?.length) {
+        skipped++;
+        continue;
+      }
+      const instagram = String(lead.platform ?? '').toLowerCase() === 'ig' || String(lead.platform ?? '').toLowerCase() === 'instagram';
+      const payload = Object.fromEntries(lead.field_data.map((f) => [f.name, f.values?.[0]]));
+      const sub = normaliseSubmission(payload, {
+        formKey: `meta_${form.id}`,
+        formName: form.name || (instagram ? 'Instagram Lead Ad' : 'Facebook Lead Ad'),
+        kind: 'ENQUIRY',
+      });
+      await createEnquiryFromSubmission(
+        sub,
+        { utmSource: instagram ? 'instagram' : 'facebook', utmMedium: 'lead_ad', utmCampaign: lead.campaign_name },
+        { sourceOverride: instagram ? 'INSTAGRAM' : 'META_LEAD_AD', rawPayload: payload },
+      );
+      await prisma.webhookEvent.create({
+        data: { provider: 'meta_leads', eventId: lead.id, type: 'leadgen', payload: { leadgenId: lead.id, formId: form.id, synced: true } as never, signatureValid: true, status: 'PROCESSED', processedAt: new Date() },
+      });
+      imported++;
+    }
+  }
+  return { forms: forms.length, imported, skipped };
+}
+
+/** Pulls recent historical Messenger or Instagram DM conversations into the CRM Inbox. */
+export async function syncSocialConversations(platform: 'messenger' | 'instagram'): Promise<{ conversations: number; messages: number }> {
+  const page = await pageConfig();
+  if (!page?.pageId) throw new Error('Facebook Page not configured');
+  const igCfg = platform === 'instagram' ? (await getCredentials<InstagramConfig>('instagram'))?.config : null;
+  const ownIds = new Set([page.pageId, ...(igCfg?.igAccountId ? [igCfg.igAccountId] : [])]);
+  const channel = platform === 'instagram' ? 'INSTAGRAM' : 'MESSENGER';
+
+  const res = await graphWithPage<{ data?: GraphConversation[] }>(
+    `/${page.pageId}/conversations?platform=${platform}&fields=id,updated_time,participants,messages.limit(25){id,message,from,created_time}&limit=25`,
+  );
+
+  let convCount = 0;
+  let msgCount = 0;
+  for (const gc of res.data ?? []) {
+    const msgs = [...(gc.messages?.data ?? [])].reverse();
+    const customerPart = gc.participants?.data?.find((p) => p.id && !ownIds.has(p.id));
+    const senderId = customerPart?.id || msgs.find((m) => m.from?.id && !ownIds.has(m.from.id))?.from?.id;
+    if (!senderId) continue;
+
+    const profile = customerPart?.name || customerPart?.username ? { name: customerPart.name || `@${customerPart.username}` } : await senderProfile(channel, senderId);
+    const preview = msgs.find((m) => m.message)?.message || `${channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} chat`;
+    const { customer } = await handleInboundSocial(channel, senderId, profile.name, preview);
+    const conv = await getConversation(customer.id, channel, senderId);
+
+    let latestAt = conv.lastMessageAt;
+    for (const m of msgs) {
+      if (!m.id) continue;
+      const outbound = m.from?.id ? ownIds.has(m.from.id) : false;
+      const createdAt = m.created_time ? new Date(m.created_time) : new Date();
+      if (createdAt > latestAt) latestAt = createdAt;
+      const body = m.message || '[attachment]';
+      const existing = await prisma.message.findUnique({ where: { externalId: m.id }, select: { id: true } });
+      if (!existing) {
+        await prisma.message.create({
+          data: {
+            conversationId: conv.id,
+            direction: outbound ? 'OUTBOUND' : 'INBOUND',
+            channel,
+            body,
+            status: outbound ? 'SENT' : 'RECEIVED',
+            externalId: m.id,
+            createdAt,
+            meta: { synced: true },
+          },
+        });
+        msgCount++;
+      }
+    }
+    await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: latestAt } });
+    convCount++;
+  }
+  return { conversations: convCount, messages: msgCount };
+}

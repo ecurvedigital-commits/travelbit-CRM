@@ -19,6 +19,7 @@ import { PROVIDERS, PROVIDER_FIELDS, publicView, saveCredentials, setStatus, typ
 import { verifyWhatsApp } from '../integrations/whatsapp';
 import { verifySmtp } from '../integrations/email';
 import { verifyInstagram, verifyMetaApp, verifyPage } from '../integrations/meta';
+import { syncMetaLeads, syncSocialConversations } from '../integrations/metaSync';
 import { retryWebhook } from './webhooks.routes';
 
 const r = Router();
@@ -277,6 +278,40 @@ r.post(
     await setStatus(provider, result.ok, result.ok ? undefined : result.detail);
     await audit(req, 'INTEGRATION_VERIFIED', 'Integration', provider, { ok: result.ok });
     res.json(result);
+  }),
+);
+r.post(
+  '/integrations/:provider/disconnect',
+  requirePermission('settings.system'),
+  ah(async (req, res) => {
+    const provider = req.params.provider as Provider;
+    if (!PROVIDERS.includes(provider)) throw notFound('Integration');
+    await prisma.integrationCredential.updateMany({
+      where: { provider },
+      data: { status: 'NOT_CONNECTED', lastError: null },
+    });
+    await audit(req, 'INTEGRATION_DISCONNECTED', 'Integration', provider);
+    res.json((await publicView()).find((p) => p.provider === provider));
+  }),
+);
+r.post(
+  '/integrations/:provider/sync',
+  requirePermission('settings.system'),
+  ah(async (req, res) => {
+    const provider = req.params.provider as Provider;
+    if (provider === 'meta_leads') {
+      const [leads, chats] = await Promise.all([syncMetaLeads(), syncSocialConversations('messenger')]);
+      const detail = `Synced ${leads.imported} new Lead Ads (${leads.skipped} already in CRM) and ${chats.messages} Messenger messages across ${chats.conversations} chats.`;
+      await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, { leads, chats });
+      return res.json({ ok: true, detail, leads, chats });
+    }
+    if (provider === 'instagram') {
+      const chats = await syncSocialConversations('instagram');
+      const detail = `Synced ${chats.messages} Instagram DM messages across ${chats.conversations} conversations.`;
+      await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, { chats });
+      return res.json({ ok: true, detail, chats });
+    }
+    throw notFound('Sync not supported for this integration');
   }),
 );
 

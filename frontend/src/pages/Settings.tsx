@@ -959,8 +959,30 @@ function Provider({ p }: { p: any }) {
     },
     onError: toast.error,
   });
+  const disconnect = useMutation({
+    mutationFn: () => api.post<any>(`/settings/integrations/${p.provider}/disconnect`),
+    onSuccess: () => {
+      setVerify(null);
+      toast.info(`${PROVIDER_INFO[p.provider]?.title ?? p.provider} disconnected — you can now edit credentials`);
+      invalidateAll();
+    },
+    onError: toast.error,
+  });
+  const sync = useMutation({
+    mutationFn: () => api.post<{ ok: boolean; detail: string }>(`/settings/integrations/${p.provider}/sync`),
+    onSuccess: (r) => {
+      setVerify(r);
+      toast.success(r.detail);
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['inbox'] });
+    },
+    onError: toast.error,
+  });
+  const canSync = p.provider === 'meta_leads' || p.provider === 'instagram';
   const info = PROVIDER_INFO[p.provider] ?? { title: p.provider, subtitle: '', icon: <KeyRound className="h-5 w-5 text-forest" /> };
   const webhookUrl = info.webhook ? `${window.location.origin}${info.webhook}` : null;
+  const isConnected = p.status === 'CONNECTED';
+  const summaryFields = p.fields.filter((f: any) => !f.secret && v[f.key]);
 
   return (
     <Card
@@ -980,12 +1002,27 @@ function Provider({ p }: { p: any }) {
       }
       actions={
         <div className="flex items-center gap-2">
-          <button className="btn-outline btn-sm" disabled={save.isPending} onClick={() => save.mutate()}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </button>
-          <button className="btn-forest btn-sm" disabled={check.isPending} onClick={() => check.mutate()}>
-            <RefreshCw className={`h-3.5 w-3.5 ${check.isPending ? 'animate-spin' : ''}`} /> Verify
-          </button>
+          {isConnected ? (
+            <>
+              {canSync && (
+                <button className="btn-outline btn-sm" disabled={sync.isPending} onClick={() => sync.mutate()}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${sync.isPending ? 'animate-spin' : ''}`} /> {sync.isPending ? 'Syncing…' : 'Sync old data'}
+                </button>
+              )}
+              <button className="btn-outline btn-sm text-danger hover:border-danger/40 hover:bg-red-50" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
+                {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn-outline btn-sm" disabled={save.isPending} onClick={() => save.mutate()}>
+                {save.isPending ? 'Saving…' : 'Save'}
+              </button>
+              <button className="btn-forest btn-sm" disabled={check.isPending} onClick={() => check.mutate()}>
+                <RefreshCw className={`h-3.5 w-3.5 ${check.isPending ? 'animate-spin' : ''}`} /> Verify
+              </button>
+            </>
+          )}
         </div>
       }
     >
@@ -1007,32 +1044,48 @@ function Provider({ p }: { p: any }) {
         )}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        {p.fields.map((f: any) => (
-          <Field key={f.key} label={`${f.label}${f.optional ? ' (optional)' : ''}`}>
-            <div className="relative">
-              <Input
-                type={f.secret && !reveal[f.key] ? 'password' : 'text'}
-                autoComplete="off"
-                className={f.secret ? 'pr-9' : undefined}
-                value={v[f.key] ?? ''}
-                placeholder={f.secret && f.isSet ? 'Saved – type to replace' : `Enter ${f.label.toLowerCase()}`}
-                onChange={(e) => setV((x) => ({ ...x, [f.key]: e.target.value }))}
-              />
-              {f.secret && (
-                <button
-                  type="button"
-                  onClick={() => setReveal((r) => ({ ...r, [f.key]: !r[f.key] }))}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-faint transition hover:text-ink"
-                  aria-label={reveal[f.key] ? 'Hide secret' : 'Show secret'}
-                >
-                  {reveal[f.key] ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              )}
-            </div>
-          </Field>
-        ))}
-      </div>
+      {isConnected ? (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 text-xs text-emerald-900">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {summaryFields.length > 0 ? (
+              summaryFields.map((f: any) => (
+                <span key={f.key}>
+                  <span className="text-emerald-700/80">{f.label}:</span> <b>{v[f.key]}</b>
+                </span>
+              ))
+            ) : (
+              <span>Credentials verified and active.</span>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {p.fields.map((f: any) => (
+            <Field key={f.key} label={`${f.label}${f.optional ? ' (optional)' : ''}`}>
+              <div className="relative">
+                <Input
+                  type={f.secret && !reveal[f.key] ? 'password' : 'text'}
+                  autoComplete="off"
+                  className={f.secret ? 'pr-9' : undefined}
+                  value={v[f.key] ?? ''}
+                  placeholder={f.secret && f.isSet ? 'Saved – type to replace' : `Enter ${f.label.toLowerCase()}`}
+                  onChange={(e) => setV((x) => ({ ...x, [f.key]: e.target.value }))}
+                />
+                {f.secret && (
+                  <button
+                    type="button"
+                    onClick={() => setReveal((r) => ({ ...r, [f.key]: !r[f.key] }))}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-faint transition hover:text-ink"
+                    aria-label={reveal[f.key] ? 'Hide secret' : 'Show secret'}
+                  >
+                    {reveal[f.key] ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                )}
+              </div>
+            </Field>
+          ))}
+        </div>
+      )}
 
       {verify && (
         <div className="animate-pop-in mt-3">
