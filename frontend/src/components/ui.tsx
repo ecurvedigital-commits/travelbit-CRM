@@ -11,7 +11,12 @@ export function Logo({ light = false, compact = false }: { light?: boolean; comp
   return (
     <div className="flex items-center gap-2.5">
       {img ? (
-        <img src="/img/travelbit-logo.png" alt="TravelBit Holidays" className={clsx('h-9 w-auto', compact && 'h-8')} onError={() => setImg(false)} />
+        <img
+          src="/img/travelbit-logo.png"
+          alt="TravelBit Holidays"
+          className={clsx('shrink-0 rounded-xl bg-white object-contain p-0.5 shadow-sm', compact ? 'h-8 w-8' : 'h-10 w-10')}
+          onError={() => setImg(false)}
+        />
       ) : (
         <svg viewBox="0 0 64 64" className="h-9 w-9 shrink-0" aria-hidden>
           <rect width="64" height="64" rx="14" fill={light ? '#0E4A3F' : '#08342C'} />
@@ -19,9 +24,9 @@ export function Logo({ light = false, compact = false }: { light?: boolean; comp
           <rect x="12" y="38" width="40" height="5" rx="2.5" fill="#DCECE5" />
         </svg>
       )}
-      {!compact && !img && (
+      {!compact && (
         <div className="leading-tight">
-          <div className={clsx('font-display text-[15px] font-extrabold tracking-tight', light ? 'text-white' : 'text-forest dark:text-white')}>
+          <div className={clsx('font-display text-[15px] font-extrabold tracking-tight', light ? 'text-white' : 'text-forest')}>
             Travel<span className="text-saffron">Bit</span>
           </div>
           <div className={clsx('text-[9.5px] font-bold uppercase tracking-[0.22em]', light ? 'text-mint/70' : 'text-ink-muted')}>Holidays CRM</div>
