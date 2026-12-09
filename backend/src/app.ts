@@ -1,4 +1,6 @@
 import express from 'express';
+import fs from 'fs';
+import path from 'path';
 import helmet from 'helmet';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
@@ -43,7 +45,8 @@ export function createApp() {
         directives: {
           defaultSrc: ["'self'"],
           scriptSrc: ["'self'", "'unsafe-inline'"], // swagger-ui inline bootstrap
-          styleSrc: ["'self'", "'unsafe-inline'"],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
           imgSrc: ["'self'", 'data:', 'https:'],
         },
       },
@@ -106,6 +109,27 @@ export function createApp() {
   app.use('/api', requirePermission('dashboard.read', 'agent.portal'), miscRoutes);
 
   app.use('/api', notFoundHandler);
+  serveFrontend(app);
   app.use(errorHandler);
   return app;
+}
+
+/**
+ * Single-app hosting (e.g. Hostinger Node.js web apps): when the built SPA exists, Express
+ * serves it on the same origin as the API, which the same-site refresh cookie requires.
+ * In Docker the SPA is served by nginx instead, and the folder is simply absent.
+ */
+function serveFrontend(app: express.Express) {
+  const dir = path.resolve(env.STATIC_DIR || path.join(__dirname, '../../frontend/dist'));
+  const indexFile = path.join(dir, 'index.html');
+  if (env.NODE_ENV === 'test' || !fs.existsSync(indexFile)) return;
+  logger.info(`Serving frontend from ${dir}`);
+  // Hashed bundles never change, so they can be cached for a year.
+  app.use('/assets', express.static(path.join(dir, 'assets'), { immutable: true, maxAge: '1y', fallthrough: false }));
+  app.use(express.static(dir, { index: false, maxAge: '1h' }));
+  // SPA fallback: every other GET page loads index.html; the client router takes over.
+  app.get(/^\/(?!api\/|socket\.io\/).*/, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(indexFile);
+  });
 }

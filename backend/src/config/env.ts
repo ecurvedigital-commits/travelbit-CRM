@@ -15,6 +15,8 @@ const schema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(30),
   ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'ENCRYPTION_KEY must be 64 hex chars (32 bytes)'),
   UPLOAD_DIR: z.string().default('./storage'),
+  /** Built frontend to serve from the API (single-app hosting). Default: ../frontend/dist when it exists. */
+  STATIC_DIR: z.string().optional(),
   JOBS_ENABLED: z
     .string()
     .default('true')

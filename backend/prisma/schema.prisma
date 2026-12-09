@@ -2,7 +2,9 @@
 // Money is stored as Decimal(12,2) in INR. Soft delete via `deletedAt` on business entities.
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // native = the machine that runs `prisma generate`; the others cover Linux hosts (Hostinger, Docker).
+  binaryTargets = ["native", "debian-openssl-3.0.x", "rhel-openssl-3.0.x"]
 }
 
 datasource db {

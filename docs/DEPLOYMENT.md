@@ -65,6 +65,8 @@ docker run --rm -v travelbit-crm_storage:/s -v $PWD:/b alpine tar czf /b/storage
 
 Restore with `pg_restore -c -d travelbit_crm`. Keep ENCRYPTION_KEY with the backups, but stored separately from them.
 
+For Hostinger (Business plan) single-app hosting, see [HOSTINGER.md](HOSTINGER.md).
+
 ## Option B – managed services
 
 - **Database.** Any PostgreSQL 14 or later (AWS RDS, Supabase, Neon, DigitalOcean). Set `DATABASE_URL`.

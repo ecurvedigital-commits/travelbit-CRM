@@ -1,0 +1,14 @@
+{
+  "name": "travelbit-crm",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TravelBit Holidays CRM – single-app build for Node.js hosting (Hostinger web apps): the API also serves the built frontend.",
+  "main": "server.js",
+  "scripts": {
+    "build": "cd frontend && npm install --include=dev --no-audit --no-fund && npm run build && cd ../backend && npm install --include=dev --no-audit --no-fund && npx prisma generate && npm run build",
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
