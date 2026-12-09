@@ -972,7 +972,8 @@ function Provider({ p }: { p: any }) {
     mutationFn: () => api.post<{ ok: boolean; detail: string }>(`/settings/integrations/${p.provider}/sync`),
     onSuccess: (r) => {
       setVerify(r);
-      toast.success(r.detail);
+      if (r.ok) toast.success(r.detail);
+      else toast.info(r.detail);
       qc.invalidateQueries({ queryKey: ['enquiries'] });
       qc.invalidateQueries({ queryKey: ['inbox'] });
     },

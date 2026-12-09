@@ -127,3 +127,45 @@ export async function syncSocialConversations(platform: 'messenger' | 'instagram
   }
   return { conversations: convCount, messages: msgCount };
 }
+
+/** Meta's error, with the fix spelled out for the usual missing-permission cases. */
+function explain(e: unknown, what: string): string {
+  const msg = (e as Error).message || 'Unknown error';
+  const perms = ['pages_manage_ads', 'leads_retrieval', 'pages_messaging', 'pages_read_engagement', 'pages_manage_metadata', 'instagram_manage_messages', 'instagram_basic'].filter((p) => msg.includes(p));
+  if (perms.length) return `${what}: Meta needs the ${perms.join(', ')} permission. Generate the System user token again with it ticked and paste it under Meta app.`;
+  if (/permission|#200|#10\b|#230/i.test(msg)) return `${what}: Meta refused (${msg}). Check the System user token has the Page and its permissions (pages_manage_ads and leads_retrieval for Lead Ads; pages_messaging for Messenger; instagram_manage_messages for Instagram).`;
+  return `${what}: ${msg}`;
+}
+
+/**
+ * Facebook "Sync old data": Lead Ads and Messenger chats are pulled separately, so one
+ * failing (usually a missing permission) never hides the result of the other.
+ */
+export async function syncFacebook(): Promise<{ ok: boolean; detail: string }> {
+  const parts: string[] = [];
+  let ok = false;
+  try {
+    const l = await syncMetaLeads();
+    parts.push(`Lead Ads: ${l.imported} new from ${l.forms} forms (${l.skipped} already in CRM).`);
+    ok = true;
+  } catch (e) {
+    parts.push(explain(e, 'Lead Ads not synced'));
+  }
+  try {
+    const c = await syncSocialConversations('messenger');
+    parts.push(`Messenger: ${c.messages} messages across ${c.conversations} chats.`);
+    ok = true;
+  } catch (e) {
+    parts.push(explain(e, 'Messenger not synced'));
+  }
+  return { ok, detail: parts.join(' ') };
+}
+
+export async function syncInstagram(): Promise<{ ok: boolean; detail: string }> {
+  try {
+    const c = await syncSocialConversations('instagram');
+    return { ok: true, detail: `Instagram: ${c.messages} DM messages across ${c.conversations} chats.` };
+  } catch (e) {
+    return { ok: false, detail: explain(e, 'Instagram not synced') };
+  }
+}

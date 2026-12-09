@@ -19,7 +19,7 @@ import { PROVIDERS, PROVIDER_FIELDS, publicView, saveCredentials, setStatus, typ
 import { verifyWhatsApp } from '../integrations/whatsapp';
 import { verifySmtp } from '../integrations/email';
 import { verifyInstagram, verifyMetaApp, verifyPage } from '../integrations/meta';
-import { syncMetaLeads, syncSocialConversations } from '../integrations/metaSync';
+import { syncFacebook, syncInstagram } from '../integrations/metaSync';
 import { syncImapEmails } from '../integrations/emailSync';
 import { retryWebhook } from './webhooks.routes';
 
@@ -300,17 +300,10 @@ r.post(
   requirePermission('settings.system'),
   ah(async (req, res) => {
     const provider = req.params.provider as Provider;
-    if (provider === 'meta_leads') {
-      const [leads, chats] = await Promise.all([syncMetaLeads(), syncSocialConversations('messenger')]);
-      const detail = `Synced ${leads.imported} new Lead Ads (${leads.skipped} already in CRM) and ${chats.messages} Messenger messages across ${chats.conversations} chats.`;
-      await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, { leads, chats });
-      return res.json({ ok: true, detail, leads, chats });
-    }
-    if (provider === 'instagram') {
-      const chats = await syncSocialConversations('instagram');
-      const detail = `Synced ${chats.messages} Instagram DM messages across ${chats.conversations} conversations.`;
-      await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, { chats });
-      return res.json({ ok: true, detail, chats });
+    if (provider === 'meta_leads' || provider === 'instagram') {
+      const result = provider === 'meta_leads' ? await syncFacebook() : await syncInstagram();
+      await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, result);
+      return res.json(result);
     }
     if (provider === 'smtp' || provider === 'gmail') {
       const resSync = await syncImapEmails(provider);

@@ -46,4 +46,9 @@ export const initials = (name?: string | null) =>
     .join('');
 
 /** Fills {{customerName}} for a quick reply; other placeholders stay visible for the consultant to edit. */
-export const renderVars = (body: string, name: string) => body.replace(/\{\{\s*customerName\s*\}\}/g, name.split(' ')[0]);
+/** Fills {{placeholders}} it has a value for; anything else is left for the user to fill in. */
+export const renderVars = (body: string, vars: Record<string, string | null | undefined>) =>
+  body.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k: string) => (vars[k] ? String(vars[k]) : m));
+
+/** Placeholders still in a message, e.g. ['travelDate']. */
+export const unfilledVars = (text: string) => [...new Set([...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((x) => x[1]))];

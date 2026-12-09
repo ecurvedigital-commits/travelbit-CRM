@@ -10,12 +10,16 @@ import { markFirstResponse, sendEmailToCustomer, sendSocialToCustomer, sendWhats
 import { normalizePhone } from '../lib/phone';
 import { nextEnquiryCode } from '../lib/codes';
 import { getCredentials } from '../integrations/registry';
-import { syncMetaLeads, syncSocialConversations } from '../integrations/metaSync';
+import { syncFacebook, syncInstagram } from '../integrations/metaSync';
 import { syncImapEmails } from '../integrations/emailSync';
 import { getSetting } from '../lib/settings';
 
 const r = Router();
 r.use(requirePermission('inbox.use'));
+
+/** A template placeholder left in the text (e.g. {{packageName}}) must never reach a customer. */
+const noPlaceholders = (t: string) => !/\{\{\s*\w+\s*\}\}/.test(t);
+const MESSAGE = z.string().trim().min(1).max(4000).refine(noPlaceholders, 'Replace the {{placeholders}} in the message before sending');
 
 /** WhatsApp number / email account to send from (optional: defaults to the chat's own line). */
 const ACCOUNT = z.enum(['whatsapp', 'whatsapp2', 'smtp', 'gmail']);
@@ -87,7 +91,7 @@ r.get(
 
 r.post(
   '/conversations/:id/reply',
-  validate(z.object({ text: z.string().min(1).max(4000), subject: z.string().max(200).optional(), templateKey: z.string().optional(), account: ACCOUNT.optional() })),
+  validate(z.object({ text: MESSAGE, subject: z.string().max(200).optional(), templateKey: z.string().optional(), account: ACCOUNT.optional() })),
   ah(async (req, res) => {
     const c = await prisma.conversation.findFirst({ where: { id: req.params.id, customer: customerScope(req) }, include: { customer: true } });
     if (!c) throw notFound('Conversation');
@@ -208,7 +212,12 @@ r.get(
         whatsapp: true,
         email: true,
         city: true,
-        enquiries: { where: { deletedAt: null, isStub: false }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, code: true, status: true, source: true, packageInterest: true } },
+        enquiries: {
+          where: { deletedAt: null, isStub: false },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+          select: { id: true, code: true, status: true, source: true, packageInterest: true, travelDate: true, travelDateText: true, package: { select: { name: true } }, destination: { select: { name: true } } },
+        },
         conversations: { where: { channel: { not: 'NOTE' } }, select: { channel: true, account: true, lastMessageAt: true } },
       },
     });
@@ -220,7 +229,18 @@ r.get(
       include: { sentBy: { select: { name: true } } },
     });
     await prisma.conversation.updateMany({ where: { customerId: customer.id, unreadCount: { gt: 0 } }, data: { unreadCount: 0 } });
-    res.json({ customer, messages: latest.reverse() });
+    // Values for {{placeholders}} when a template is inserted in the composer.
+    const e = customer.enquiries[0];
+    const company = await getSetting('company');
+    const vars = {
+      customerName: customer.name.split(' ')[0],
+      packageName: e?.package?.name ?? e?.packageInterest ?? e?.destination?.name ?? null,
+      travelDate: e?.travelDate ? e.travelDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : (e?.travelDateText ?? null),
+      enquiryCode: e?.code ?? null,
+      consultantName: req.user!.name?.split(' ')[0] ?? null,
+      companyName: company.name?.replace(/\s*Pvt\.?\s*Ltd\.?$/i, '') || 'TravelBit Holidays',
+    };
+    res.json({ customer, messages: latest.reverse(), vars });
   }),
 );
 
@@ -231,7 +251,7 @@ r.post(
     z.object({
       customerId: z.string(),
       channel: z.enum(['WHATSAPP', 'EMAIL', 'MESSENGER', 'INSTAGRAM', 'CALL', 'NOTE']),
-      text: z.string().trim().min(1).max(4000),
+      text: MESSAGE,
       subject: z.string().max(200).optional(),
       account: ACCOUNT.optional(),
     }),
@@ -286,14 +306,8 @@ r.post(
       const fetched = results.reduce((s, r) => s + r.fetched, 0);
       return res.json({ ok: true, detail: `Synced ${imported} new emails from ${fetched} recent inbox messages.` });
     }
-    if (channel === 'facebook') {
-      const [leads, chats] = await Promise.all([syncMetaLeads(), syncSocialConversations('messenger')]);
-      return res.json({ ok: true, detail: `Synced ${leads.imported} Lead Ads and ${chats.messages} Messenger messages.` });
-    }
-    if (channel === 'instagram') {
-      const chats = await syncSocialConversations('instagram');
-      return res.json({ ok: true, detail: `Synced ${chats.messages} Instagram DM messages across ${chats.conversations} chats.` });
-    }
+    if (channel === 'facebook') return res.json(await syncFacebook());
+    if (channel === 'instagram') return res.json(await syncInstagram());
     return res.json({
       ok: false,
       detail: 'WhatsApp Cloud API does not expose pre-webhook chat history via REST. All new messages & leads arrive live once your Meta webhook is connected.',

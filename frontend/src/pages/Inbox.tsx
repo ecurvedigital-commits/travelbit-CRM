@@ -16,7 +16,7 @@ import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } 
 import { SendResult, type SendResultData } from '../components/SendResult';
 import { EnquiryStatus } from '../components/StatusChip';
 import { Bubble } from '../components/Bubble';
-import { ago, renderVars, telLink, waLink } from '../utils/format';
+import { ago, renderVars, telLink, unfilledVars, waLink } from '../utils/format';
 import { SOURCES } from '../utils/labels';
 import { CHANNEL_TABS, chatLink, conversationChannelToTab, sourceToTab, tabByKey, type ChannelTab, type ReplyVia, type StatusKey } from '../utils/channels';
 
@@ -440,7 +440,8 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
     (k === 'WHATSAPP' || k === 'CALL') && !phone ? 'No phone number saved' : k === 'EMAIL' && !c.email ? 'No email address saved' : null;
   const vias = VIA.filter((x) => (x.key === 'MESSENGER' || x.key === 'INSTAGRAM' ? hasDm(c, x.key) : true));
   const sentLabel = via === 'EMAIL' ? 'Email' : via === 'MESSENGER' ? 'Messenger reply' : via === 'INSTAGRAM' ? 'Instagram reply' : 'WhatsApp message';
-  const submit = () => text.trim() && !send.isPending && send.mutate();
+  const missing = unfilledVars(text);
+  const submit = () => text.trim() && !missing.length && !send.isPending && send.mutate();
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
@@ -551,7 +552,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
           </div>
         )}
         {!!tpls.length && (
-          <select className="input" value="" onChange={(e) => setText(renderVars(tpls.find((t) => t.key === e.target.value)?.body ?? '', c.name))}>
+          <select className="input" value="" onChange={(e) => setText(renderVars(tpls.find((t) => t.key === e.target.value)?.body ?? '', { customerName: c.name.split(' ')[0], ...(data.vars ?? {}) }))}>
             <option value="">Insert template…</option>
             {tpls.map((t) => (
               <option key={t.key} value={t.key}>
@@ -559,6 +560,11 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
               </option>
             ))}
           </select>
+        )}
+        {!!missing.length && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+            Replace {missing.map((m) => `{{${m}}}`).join(', ')} with the real details before sending.
+          </div>
         )}
         {via === 'EMAIL' && <input className="input" placeholder="Subject (default: TravelBit Holidays)" value={subject} onChange={(e) => setSubject(e.target.value)} />}
         <div className="flex gap-2">
@@ -572,7 +578,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit();
             }}
           />
-          <button className={clsx('shrink-0 self-end', via === 'WHATSAPP' ? 'btn-wa' : 'btn-forest')} disabled={!text.trim() || send.isPending} onClick={submit}>
+          <button className={clsx('shrink-0 self-end', via === 'WHATSAPP' ? 'btn-wa' : 'btn-forest')} disabled={!text.trim() || !!missing.length || send.isPending} onClick={submit}>
             <Send className="h-4 w-4" /> <span className="hidden sm:inline">{send.isPending ? 'Saving…' : v.button}</span>
           </button>
         </div>
