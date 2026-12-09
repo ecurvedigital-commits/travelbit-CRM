@@ -2,6 +2,9 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
+  // The CRM is light-only. 'class' mode (the 'dark' class is never set, see main.tsx) stops the
+  // dark: styles from switching on by themselves when the computer is in dark mode.
+  darkMode: 'class',
   theme: {
     extend: {
       colors: {

@@ -89,7 +89,7 @@ function Workspace({ customerId }: { customerId?: string }) {
               tab.key === t.key ? 'border-forest bg-forest text-white shadow-sm' : 'border-ink-line bg-white text-ink-body hover:bg-mint-soft dark:bg-navy-800',
             )}
           >
-            <span className={clsx('grid h-5 w-5 place-items-center rounded-md', tab.key === t.key && 'bg-white')}>{t.icon('h-3.5 w-3.5')}</span>
+            <span className={clsx('grid h-5 w-5 place-items-center rounded-md', tab.key === t.key && 'bg-white text-forest')}>{t.icon('h-3.5 w-3.5')}</span>
             {t.label}
             {t.status && <span className={clsx('h-2 w-2 rounded-full', isOn(t.status) ? 'bg-emerald-400' : 'bg-slate-300')} title={isOn(t.status) ? 'Connected' : 'Not connected'} />}
           </button>
