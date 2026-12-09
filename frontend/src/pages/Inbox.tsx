@@ -12,7 +12,7 @@ import { ArrowLeft, ExternalLink, Mail, MessageCircle, Phone, Send, StickyNote, 
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Avatar, Empty, ErrorBox, Loading, Notice, PageHeader, useToast } from '../components/ui';
-import { GmailIcon, PhoneLeadsIcon, WhatsAppIcon } from '../components/ChannelIcons';
+import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } from '../components/ChannelIcons';
 import { SendResult, type SendResultData } from '../components/SendResult';
 import { EnquiryStatus } from '../components/StatusChip';
 import { Bubble } from '../components/Bubble';
@@ -21,7 +21,8 @@ import { SOURCES } from '../utils/labels';
 import { CHANNEL_TABS, chatLink, conversationChannelToTab, sourceToTab, tabByKey, type ChannelTab, type ReplyVia, type StatusKey } from '../utils/channels';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type InboxStatus = Partial<Record<StatusKey, { status: string }>>;
+type Line = { key: string; label: string; status: string };
+type InboxStatus = Partial<Record<StatusKey, { status: string }>> & { whatsappLines?: Line[]; emailAccounts?: Line[] };
 
 export default function Inbox() {
   const { id, customerId } = useParams();
@@ -160,11 +161,15 @@ function ChannelNotice({ tab, on, canConfigure }: { tab: ChannelTab; on: boolean
       </>
     );
   else if (tab.key === 'instagram' || tab.key === 'facebook') {
-    tone = 'info';
-    body = (
+    const dms = tab.key === 'instagram' ? 'Instagram DMs' : 'Messenger chats';
+    tone = on ? 'info' : 'warn';
+    body = on ? (
       <>
-        {tab.label} leads arrive through lead forms{!on && <> (Meta Lead Ads is <b>not connected</b>, so only leads entered manually or tagged {tab.label} show here)</>}. {tab.label} direct messages are not connected, so reply on <b>WhatsApp, email or phone</b>. Everything is saved in this chat.
-        {!on && connect}
+        {dms} and {tab.label} lead-ad leads arrive here. Meta allows replies here only within <b>24 hours</b> of the customer’s last message; after that, follow up on WhatsApp, email or phone.
+      </>
+    ) : (
+      <>
+        {tab.label} is <b>not connected</b>, so {dms} do not arrive yet; leads tagged {tab.label} still show here, and you can reach them on WhatsApp, email or phone.{connect}
       </>
     );
   } else if (tab.key === 'phone') {
@@ -219,22 +224,37 @@ function ContactRow({ it, active, showSource, onOpen }: { it: any; active: boole
 
 function MessageChannelIcon({ channel }: { channel: string }) {
   if (channel === 'WHATSAPP') return <WhatsAppIcon className="h-3.5 w-3.5 shrink-0" />;
+  if (channel === 'MESSENGER') return <FacebookIcon className="h-3.5 w-3.5 shrink-0" />;
+  if (channel === 'INSTAGRAM') return <InstagramIcon className="h-3.5 w-3.5 shrink-0" />;
   if (channel === 'EMAIL') return <GmailIcon className="h-3.5 w-3.5 shrink-0" />;
   return <PhoneLeadsIcon className="h-3.5 w-3.5 shrink-0" />;
 }
 
 const VIA: { key: ReplyVia; label: string; icon: ReactNode; button: string; placeholder: string }[] = [
   { key: 'WHATSAPP', label: 'WhatsApp', icon: <MessageCircle className="h-3.5 w-3.5" />, button: 'Send WhatsApp', placeholder: 'Type a WhatsApp message…' },
+  { key: 'MESSENGER', label: 'Messenger', icon: <FacebookIcon className="h-3.5 w-3.5" />, button: 'Send', placeholder: 'Reply on Facebook Messenger…' },
+  { key: 'INSTAGRAM', label: 'Instagram', icon: <InstagramIcon className="h-3.5 w-3.5" />, button: 'Send', placeholder: 'Reply on Instagram…' },
   { key: 'EMAIL', label: 'Email', icon: <Mail className="h-3.5 w-3.5" />, button: 'Send email', placeholder: 'Write an email…' },
   { key: 'CALL', label: 'Call log', icon: <Phone className="h-3.5 w-3.5" />, button: 'Log call', placeholder: 'What happened on the call?' },
   { key: 'NOTE', label: 'Internal note', icon: <StickyNote className="h-3.5 w-3.5" />, button: 'Add note', placeholder: 'Note for the team (the customer never sees this)…' },
 ];
 const CALL_OUTCOMES = ['Spoke to customer – ', 'No answer', 'Busy / call rejected', 'Asked to call back later', 'Switched off / not reachable', 'Wrong number'];
 
-function pickVia(preferred: ReplyVia, c: { phone?: string | null; whatsapp?: string | null; email?: string | null } | undefined): ReplyVia {
+type ThreadCustomer = { phone?: string | null; whatsapp?: string | null; email?: string | null; conversations?: { channel: string; account?: string | null }[] };
+const hasDm = (c: ThreadCustomer | undefined, ch: 'MESSENGER' | 'INSTAGRAM') => !!c?.conversations?.some((cv) => cv.channel === ch);
+
+function pickVia(preferred: ReplyVia, c: ThreadCustomer | undefined): ReplyVia {
   const hasPhone = !!(c?.whatsapp || c?.phone);
-  const ok = (v: ReplyVia) => (v === 'WHATSAPP' || v === 'CALL' ? hasPhone : v === 'EMAIL' ? !!c?.email : true);
-  return ([preferred, 'WHATSAPP', 'EMAIL', 'NOTE'] as ReplyVia[]).find(ok) ?? 'NOTE';
+  const ok = (v: ReplyVia) => (v === 'WHATSAPP' || v === 'CALL' ? hasPhone : v === 'EMAIL' ? !!c?.email : v === 'MESSENGER' || v === 'INSTAGRAM' ? hasDm(c, v) : true);
+  return ([preferred, 'WHATSAPP', 'MESSENGER', 'INSTAGRAM', 'EMAIL', 'NOTE'] as ReplyVia[]).find(ok) ?? 'NOTE';
+}
+
+/** Lines to send from for a channel, and the default: the chat's own line, else the first connected one. */
+function linesFor(via: ReplyVia, status: InboxStatus | undefined, c: ThreadCustomer | undefined) {
+  const lines = (via === 'WHATSAPP' ? status?.whatsappLines : via === 'EMAIL' ? status?.emailAccounts : undefined) ?? [];
+  const own = c?.conversations?.find((cv) => cv.channel === via)?.account;
+  const def = lines.find((l) => l.key === own && l.status === 'CONNECTED') ?? lines.find((l) => l.status === 'CONNECTED') ?? lines[0];
+  return { lines, def: def?.key ?? '' };
 }
 
 function Thread({ customerId, tab, status }: { customerId: string; tab: ChannelTab; status?: InboxStatus }) {
@@ -248,24 +268,34 @@ function Thread({ customerId, tab, status }: { customerId: string; tab: ChannelT
   const [text, setText] = useState('');
   const [subject, setSubject] = useState('');
   const [result, setResult] = useState<SendResultData | null>(null);
+  const [account, setAccount] = useState('');
 
   // New customer or tab → sensible default ("Reply via" follows the tab, if the customer can be reached that way).
   useEffect(() => {
     setVia(pickVia(tab.reply, c));
     setResult(null);
   }, [customerId, tab.reply, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lineInfo = linesFor(via, status, c);
+  useEffect(() => setAccount(lineInfo.def), [via, lineInfo.def, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
     qc.invalidateQueries({ queryKey: ['inbox', 'unread'] });
   }, [data?.messages?.length, qc]);
 
   const send = useMutation({
-    mutationFn: () => api.post<SendResultData>('/inbox/start', { customerId, channel: via, text: text.trim(), subject: via === 'EMAIL' ? subject || undefined : undefined }),
+    mutationFn: () =>
+      api.post<SendResultData>('/inbox/start', {
+        customerId,
+        channel: via,
+        text: text.trim(),
+        subject: via === 'EMAIL' ? subject || undefined : undefined,
+        account: (via === 'WHATSAPP' || via === 'EMAIL') && account ? account : undefined,
+      }),
     onSuccess: (r) => {
       setResult(r);
       setText('');
       qc.invalidateQueries({ queryKey: ['inbox'] });
-      if (r.sent) toast.success(via === 'EMAIL' ? 'Email sent' : 'WhatsApp message sent');
+      if (r.sent) toast.success(via === 'EMAIL' ? 'Email sent' : via === 'MESSENGER' ? 'Messenger reply sent' : via === 'INSTAGRAM' ? 'Instagram reply sent' : 'WhatsApp message sent');
       else if (r.status === 'LOGGED') toast.success(via === 'CALL' ? 'Call logged' : 'Note added');
     },
     onError: toast.error,
@@ -276,9 +306,19 @@ function Thread({ customerId, tab, status }: { customerId: string; tab: ChannelT
 
   const phone = c.whatsapp || c.phone;
   const v = VIA.find((x) => x.key === via)!;
-  const offline = (via === 'WHATSAPP' && status?.whatsapp?.status !== 'CONNECTED') || (via === 'EMAIL' && status?.email?.status !== 'CONNECTED');
-  const tpls = (templates.data ?? []).filter((t) => t.channel === via);
-  const disabledReason = (k: ReplyVia) => ((k === 'WHATSAPP' || k === 'CALL') && !phone ? 'No phone number saved' : k === 'EMAIL' && !c.email ? 'No email address saved' : null);
+  const offline =
+    (via === 'WHATSAPP' && status?.whatsapp?.status !== 'CONNECTED') ||
+    (via === 'EMAIL' && status?.email?.status !== 'CONNECTED') ||
+    (via === 'MESSENGER' && status?.messenger?.status !== 'CONNECTED') ||
+    (via === 'INSTAGRAM' && status?.instagram?.status !== 'CONNECTED');
+  // Meta's 24-hour rule for Messenger / Instagram replies, from the customer's last message there.
+  const lastIn = (via === 'MESSENGER' || via === 'INSTAGRAM') ? [...data.messages].reverse().find((m: any) => m.channel === via && m.direction === 'INBOUND') : null;
+  const windowClosed = !!lastIn && Date.now() - new Date(lastIn.createdAt).getTime() > 24 * 3_600_000;
+  const tpls = (templates.data ?? []).filter((t) => t.channel === (via === 'MESSENGER' || via === 'INSTAGRAM' ? 'WHATSAPP' : via));
+  const disabledReason = (k: ReplyVia) =>
+    (k === 'WHATSAPP' || k === 'CALL') && !phone ? 'No phone number saved' : k === 'EMAIL' && !c.email ? 'No email address saved' : null;
+  const vias = VIA.filter((x) => (x.key === 'MESSENGER' || x.key === 'INSTAGRAM' ? hasDm(c, x.key) : true));
+  const sentLabel = via === 'EMAIL' ? 'Email' : via === 'MESSENGER' ? 'Messenger reply' : via === 'INSTAGRAM' ? 'Instagram reply' : 'WhatsApp message';
   const submit = () => text.trim() && !send.isPending && send.mutate();
 
   return (
@@ -329,10 +369,10 @@ function Thread({ customerId, tab, status }: { customerId: string; tab: ChannelT
       </div>
 
       <footer className="space-y-2 border-t border-ink-line p-3">
-        <SendResult result={result} label={via === 'EMAIL' ? 'Email' : 'WhatsApp message'} />
+        <SendResult result={result} label={sentLabel} />
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Reply via</span>
-          {VIA.map((x) => {
+          {vias.map((x) => {
             const reason = disabledReason(x.key);
             return (
               <button
@@ -355,7 +395,31 @@ function Thread({ customerId, tab, status }: { customerId: string; tab: ChannelT
             );
           })}
         </div>
-        {offline && <div className="text-[11px] text-amber-700">{via === 'WHATSAPP' ? 'WhatsApp API offline: the message is saved and you get a button to send it from WhatsApp.' : 'Email offline: the email is saved and opens your email app to send.'}</div>}
+        {lineInfo.lines.length > 1 && (
+          <label className="flex items-center gap-2 text-xs text-ink-muted">
+            <span className="font-semibold uppercase tracking-wider text-ink-faint">From</span>
+            <select className="input !w-auto !py-1 text-xs" value={account} onChange={(e) => setAccount(e.target.value)}>
+              {lineInfo.lines.map((l) => (
+                <option key={l.key} value={l.key}>
+                  {l.label}
+                  {l.status === 'CONNECTED' ? '' : ' (not connected)'}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {offline && (
+          <div className="text-[11px] text-amber-700">
+            {via === 'WHATSAPP'
+              ? 'WhatsApp API offline: the message is saved and you get a button to send it from WhatsApp.'
+              : via === 'EMAIL'
+                ? 'Email offline: the email is saved and opens your email app to send.'
+                : `${via === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} is not connected: the reply is saved and you get a link to the Meta inbox to send it.`}
+          </div>
+        )}
+        {windowClosed && !offline && (
+          <div className="text-[11px] text-amber-700">More than 24 hours since their last message: Meta will likely refuse this reply. Use WhatsApp, email or phone instead.</div>
+        )}
         {via === 'CALL' && (
           <div className="flex flex-wrap gap-1">
             {CALL_OUTCOMES.map((o) => (

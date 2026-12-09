@@ -213,6 +213,8 @@ enum FollowUpStatus {
 enum Channel {
   WHATSAPP
   EMAIL
+  MESSENGER // Facebook Page inbox
+  INSTAGRAM // Instagram direct messages
   CALL
   SMS
   NOTE
@@ -1069,7 +1071,8 @@ model Conversation {
   customerId    String
   customer      Customer  @relation(fields: [customerId], references: [id])
   channel       Channel
-  externalId    String? // WhatsApp wa_id / email address
+  externalId    String? // WhatsApp wa_id / email address / Messenger PSID / Instagram IGSID
+  account       String? // which line the chat is on: whatsapp | whatsapp2 (WhatsApp), smtp | gmail (email)
   assignedToId  String?
   assignedTo    User?     @relation(fields: [assignedToId], references: [id])
   unreadCount   Int       @default(0)
@@ -1079,6 +1082,7 @@ model Conversation {
 
   @@unique([customerId, channel])
   @@index([lastMessageAt])
+  @@index([channel, externalId])
 }
 
 model Message {

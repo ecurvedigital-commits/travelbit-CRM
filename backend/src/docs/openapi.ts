@@ -173,6 +173,7 @@ export const openapi = {
     '/api/settings/integrations': { get: op('Settings', 'Integration status (secrets masked)') },
     '/api/settings/integrations/{provider}/verify': { post: op('Settings', 'Verify credentials against the provider API', { parameters: [{ name: 'provider', in: 'path', required: true, schema: s }] }) },
     '/api/settings/audit-log': { get: op('Settings', 'Audit log') },
+    '/api/webhooks/meta': { get: { tags: ['Webhooks'], summary: 'Meta verification (one app for everything)', responses: ok }, post: { tags: ['Webhooks'], summary: 'WhatsApp (both numbers), Messenger, Instagram DMs and Lead Ads (X-Hub-Signature-256)', responses: ok } },
     '/api/webhooks/whatsapp': { get: { tags: ['Webhooks'], summary: 'Meta verification', responses: ok }, post: { tags: ['Webhooks'], summary: 'WhatsApp messages & statuses (X-Hub-Signature-256)', responses: ok } },
     '/api/webhooks/meta-leads': { post: { tags: ['Webhooks'], summary: 'Meta Lead Ads', responses: ok } },
   },

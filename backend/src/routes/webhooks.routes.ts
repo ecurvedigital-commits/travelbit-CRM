@@ -8,15 +8,15 @@ import { Router, type Request } from 'express';
 import { prisma } from '../lib/prisma';
 import { ah, HttpError, notFound } from '../lib/http';
 import { logger } from '../lib/logger';
-import { getCredentials, setStatus } from '../integrations/registry';
-import { verifyMetaSignature, type WaConfig } from '../integrations/whatsapp';
-import { sha256 } from '../lib/crypto';
+import { metaAppSecrets, metaVerifyTokens } from '../integrations/registry';
+import { lineForPhoneNumberId, verifyMetaSignature } from '../integrations/whatsapp';
+import { graphWithPage, senderProfile } from '../integrations/meta';
+import { safeEqual, sha256 } from '../lib/crypto';
 import { normalizePhone } from '../lib/phone';
-import { handleInboundWhatsApp, createEnquiryFromSubmission } from '../services/enquiry.service';
+import { handleInboundWhatsApp, handleInboundSocial, createEnquiryFromSubmission } from '../services/enquiry.service';
 import { getConversation } from '../services/messaging.service';
 import { emitToStaff } from '../lib/socket';
 import { notify } from '../lib/audit';
-import { env } from '../config/env';
 import { normaliseSubmission } from '../services/formMapping';
 
 const r = Router();
@@ -66,15 +66,16 @@ interface WaStatus {
 
 const processWhatsAppMessage: Processor = async (p) => {
   const m = p.message as WaMessage;
+  const line = (p.line as string | undefined) ?? null;
   const phone = normalizePhone(`+${m.from}`);
   if (!phone) throw new Error(`Unparseable WhatsApp number ${m.from}`);
   const text =
     m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? m.image?.caption ?? m.document?.caption ?? `[${m.type} message]`;
   const { customer, enquiryId } = await handleInboundWhatsApp(phone, p.profileName as string | undefined, text);
-  const conv = await getConversation(customer.id, 'WHATSAPP', phone);
+  const conv = await getConversation(customer.id, 'WHATSAPP', phone, line);
   await prisma.message.upsert({
     where: { externalId: m.id },
-    create: { conversationId: conv.id, direction: 'INBOUND', channel: 'WHATSAPP', body: text, status: 'RECEIVED', externalId: m.id, meta: { type: m.type, enquiryId } },
+    create: { conversationId: conv.id, direction: 'INBOUND', channel: 'WHATSAPP', body: text, status: 'RECEIVED', externalId: m.id, meta: { type: m.type, enquiryId, ...(line ? { account: line } : {}) } },
     update: {},
   });
   await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 }, lastMessageAt: new Date() } });
@@ -97,34 +98,122 @@ const processWhatsAppStatus: Processor = async (p) => {
   });
 };
 
-r.get(
-  '/whatsapp',
-  ah(async (req, res) => {
-    const creds = await getCredentials<WaConfig>('whatsapp');
-    const expected = creds?.config.verifyToken || env.WHATSAPP_VERIFY_TOKEN;
-    if (req.query['hub.mode'] === 'subscribe' && expected && req.query['hub.verify_token'] === expected) return res.status(200).type('text/plain').send(String(req.query['hub.challenge']));
-    res.sendStatus(403);
-  }),
-);
+// ───────────── Messenger & Instagram direct messages ─────────────
+interface SocialEvent {
+  sender: { id: string };
+  recipient: { id: string };
+  timestamp?: number;
+  message?: { mid: string; text?: string; is_echo?: boolean; attachments?: { type?: string; payload?: { url?: string } }[] };
+  postback?: { mid?: string; title?: string; payload?: string };
+}
 
-r.post(
-  '/whatsapp',
-  ah(async (req, res) => {
-    const creds = await getCredentials<WaConfig>('whatsapp');
-    const valid = verifyMetaSignature(req.rawBody, req.headers['x-hub-signature-256'] as string, creds?.config.appSecret || '');
+function socialText(ev: SocialEvent) {
+  const m = ev.message;
+  if (m?.text) return m.text;
+  if (m?.attachments?.length) return m.attachments.map((a) => `[${a.type ?? 'attachment'}]`).join(' ');
+  if (ev.postback?.title) return ev.postback.title;
+  return '[message]';
+}
+
+const processSocialMessage: Processor = async (p) => {
+  const channel = p.channel as 'MESSENGER' | 'INSTAGRAM';
+  const ev = p.event as SocialEvent;
+  const mid = ev.message?.mid ?? ev.postback?.mid;
+  if (!mid) return;
+  const text = socialText(ev);
+  const mediaUrl = ev.message?.attachments?.find((a) => a.payload?.url)?.payload?.url;
+
+  // Echo: a reply sent from the Page / Instagram app (or by the CRM itself). Show it in the
+  // thread so the CRM has the whole conversation; the CRM's own sends are already logged.
+  if (ev.message?.is_echo) {
+    const conv = await prisma.conversation.findFirst({ where: { channel, externalId: ev.recipient.id } });
+    if (!conv) return;
+    await prisma.message.upsert({
+      where: { externalId: mid },
+      create: { conversationId: conv.id, direction: 'OUTBOUND', channel, body: text, mediaUrl, status: 'SENT', externalId: mid, meta: { via: 'meta_app' } },
+      update: {},
+    });
+    await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: new Date() } });
+    emitToStaff('inbox:message', { conversationId: conv.id });
+    return;
+  }
+
+  const senderId = ev.sender.id;
+  const known = await prisma.conversation.findFirst({ where: { channel, externalId: senderId }, select: { id: true } });
+  const profile = known ? {} : await senderProfile(channel, senderId);
+  const { customer, enquiryId } = await handleInboundSocial(channel, senderId, profile.name, text);
+  const conv = await getConversation(customer.id, channel, senderId);
+  await prisma.message.upsert({
+    where: { externalId: mid },
+    create: { conversationId: conv.id, direction: 'INBOUND', channel, body: text, mediaUrl, status: 'RECEIVED', externalId: mid, meta: { enquiryId, ...(profile.username ? { username: profile.username } : {}) } },
+    update: {},
+  });
+  await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 }, lastMessageAt: new Date() } });
+  emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: text.slice(0, 80) });
+  const enquiry = await prisma.enquiry.findUnique({ where: { id: enquiryId }, select: { assignedToId: true } });
+  const label = channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger';
+  if (enquiry?.assignedToId) await notify(enquiry.assignedToId, { type: channel, title: `${label} message from ${customer.name}`, body: text.slice(0, 140), link: `/inbox/${conv.id}` });
+};
+
+// ───────────── Meta Lead Ads (Facebook + Instagram) ─────────────
+const processMetaLead: Processor = async (p) => {
+  const lead = await graphWithPage<{ field_data?: { name: string; values: string[] }[]; campaign_name?: string; ad_name?: string; platform?: string }>(
+    `/${p.leadgenId}?fields=field_data,campaign_name,ad_name,platform,form_id`,
+  );
+  if (!lead.field_data) throw new Error('Could not fetch lead');
+  const instagram = String(lead.platform ?? '').toLowerCase() === 'ig' || String(lead.platform ?? '').toLowerCase() === 'instagram';
+  const payload = Object.fromEntries(lead.field_data.map((f) => [f.name, f.values?.[0]]));
+  const sub = normaliseSubmission(payload, { formKey: `meta_${p.formId ?? 'lead'}`, formName: instagram ? 'Instagram Lead Ad' : 'Facebook Lead Ad', kind: 'ENQUIRY' });
+  await createEnquiryFromSubmission(
+    sub,
+    { utmSource: instagram ? 'instagram' : 'facebook', utmMedium: 'lead_ad', utmCampaign: lead.campaign_name },
+    { sourceOverride: instagram ? 'INSTAGRAM' : 'META_LEAD_AD', rawPayload: payload },
+  );
+};
+
+// ───────────── One endpoint for the whole Meta app ─────────────
+/**
+ * GET: Meta's subscription handshake (any configured verify token is accepted).
+ * POST: WhatsApp, Page (Messenger + Lead Ads) and Instagram deliveries. /meta is the URL to
+ * use for a single Meta app; /whatsapp and /meta-leads are kept so older setups keep working.
+ */
+const handshake = ah(async (req, res) => {
+  const tokens = await metaVerifyTokens();
+  const given = String(req.query['hub.verify_token'] ?? '');
+  if (req.query['hub.mode'] === 'subscribe' && given && tokens.some((t) => safeEqual(t, given))) return res.status(200).type('text/plain').send(String(req.query['hub.challenge']));
+  res.sendStatus(403);
+});
+
+type MetaEntry = {
+  id?: string;
+  changes?: { field?: string; value?: { messages?: WaMessage[]; statuses?: WaStatus[]; contacts?: { profile?: { name?: string }; wa_id?: string }[]; metadata?: { phone_number_id?: string }; leadgen_id?: string; form_id?: string } }[];
+  messaging?: SocialEvent[];
+};
+
+const receive = (fallbackProvider: string) =>
+  ah(async (req: Request, res) => {
+    const secrets = await metaAppSecrets();
+    const header = req.headers['x-hub-signature-256'] as string | undefined;
+    const valid = secrets.some((secret) => verifyMetaSignature(req.rawBody, header, secret));
     if (!valid) {
-      await record('whatsapp', sha256(req.rawBody?.toString() || ''), 'invalid_signature', req.body, false);
+      await record(fallbackProvider, sha256(req.rawBody?.toString() || ''), 'invalid_signature', req.body, false);
       throw new HttpError(401, 'Invalid signature');
     }
     // Acknowledge quickly; Meta retries on non-2xx.
     res.sendStatus(200);
-    const entries = (req.body?.entry ?? []) as { changes?: { value?: { messages?: WaMessage[]; statuses?: WaStatus[]; contacts?: { profile?: { name?: string }; wa_id?: string }[] } }[] }[];
-    for (const entry of entries) {
+    const object = String(req.body?.object ?? '');
+    for (const entry of (req.body?.entry ?? []) as MetaEntry[]) {
       for (const change of entry.changes ?? []) {
         const v = change.value ?? {};
+        if (v.leadgen_id) {
+          const ev = await record('meta_leads', v.leadgen_id, 'leadgen', { leadgenId: v.leadgen_id, formId: v.form_id }, true);
+          if (ev) await run(ev.id, processMetaLead);
+          continue;
+        }
+        const line = await lineForPhoneNumberId(v.metadata?.phone_number_id);
         for (const m of v.messages ?? []) {
           const profileName = v.contacts?.find((c) => c.wa_id === m.from)?.profile?.name;
-          const ev = await record('whatsapp', `msg:${m.id}`, 'message', { message: m, profileName }, true);
+          const ev = await record('whatsapp', `msg:${m.id}`, 'message', { message: m, profileName, line }, true);
           if (ev) await run(ev.id, processWhatsAppMessage);
         }
         for (const s of v.statuses ?? []) {
@@ -132,54 +221,29 @@ r.post(
           if (ev) await run(ev.id, processWhatsAppStatus);
         }
       }
-    }
-  }),
-);
-
-// ───────────── Meta Lead Ads (optional) ─────────────
-const processMetaLead: Processor = async (p) => {
-  const creds = await getCredentials<{ pageAccessToken: string }>('meta_leads');
-  if (!creds) throw new Error('Meta Lead Ads not configured');
-  const res = await fetch(`https://graph.facebook.com/v21.0/${p.leadgenId}?access_token=${encodeURIComponent(creds.config.pageAccessToken)}`, { signal: AbortSignal.timeout(15_000) });
-  const lead = (await res.json()) as { field_data?: { name: string; values: string[] }[]; campaign_name?: string; error?: { message: string } };
-  if (!res.ok || !lead.field_data) throw new Error(lead.error?.message || 'Could not fetch lead');
-  const payload = Object.fromEntries(lead.field_data.map((f) => [f.name, f.values?.[0]]));
-  const sub = normaliseSubmission(payload, { formKey: `meta_${p.formId ?? 'lead'}`, formName: 'Meta Lead Ad', kind: 'ENQUIRY' });
-  await createEnquiryFromSubmission(sub, { utmSource: 'facebook', utmMedium: 'lead_ad', utmCampaign: lead.campaign_name }, { sourceOverride: 'META_LEAD_AD', rawPayload: payload });
-};
-
-r.get(
-  '/meta-leads',
-  ah(async (req, res) => {
-    const creds = await getCredentials<{ verifyToken: string }>('meta_leads');
-    if (req.query['hub.mode'] === 'subscribe' && creds?.config.verifyToken && req.query['hub.verify_token'] === creds.config.verifyToken) {
-      await setStatus('meta_leads', true);
-      return res.status(200).type('text/plain').send(String(req.query['hub.challenge']));
-    }
-    res.sendStatus(403);
-  }),
-);
-
-r.post(
-  '/meta-leads',
-  ah(async (req: Request, res) => {
-    const creds = await getCredentials<{ appSecret: string }>('meta_leads');
-    const valid = verifyMetaSignature(req.rawBody, req.headers['x-hub-signature-256'] as string, creds?.config.appSecret || '');
-    if (!valid) throw new HttpError(401, 'Invalid signature');
-    res.sendStatus(200);
-    for (const entry of (req.body?.entry ?? []) as { changes?: { value?: { leadgen_id?: string; form_id?: string } }[] }[]) {
-      for (const ch of entry.changes ?? []) {
-        if (!ch.value?.leadgen_id) continue;
-        const ev = await record('meta_leads', ch.value.leadgen_id, 'leadgen', { leadgenId: ch.value.leadgen_id, formId: ch.value.form_id }, true);
-        if (ev) await run(ev.id, processMetaLead);
+      const channel = object === 'instagram' ? 'INSTAGRAM' : 'MESSENGER';
+      for (const e of entry.messaging ?? []) {
+        const mid = e.message?.mid ?? e.postback?.mid;
+        if (!mid) continue; // delivery / read receipts
+        const provider = channel === 'INSTAGRAM' ? 'instagram' : 'messenger';
+        const ev = await record(provider, `${e.message?.is_echo ? 'echo' : 'msg'}:${mid}`, 'message', { channel, event: e }, true);
+        if (ev) await run(ev.id, processSocialMessage);
       }
     }
-  }),
-);
+  });
+
+r.get('/meta', handshake);
+r.post('/meta', receive('meta'));
+r.get('/whatsapp', handshake);
+r.post('/whatsapp', receive('whatsapp'));
+r.get('/meta-leads', handshake);
+r.post('/meta-leads', receive('meta_leads'));
 
 const PROCESSORS: Record<string, (type: string | null) => Processor | null> = {
   whatsapp: (t) => (t === 'message' ? processWhatsAppMessage : t === 'status' ? processWhatsAppStatus : null),
   meta_leads: () => processMetaLead,
+  messenger: () => processSocialMessage,
+  instagram: () => processSocialMessage,
 };
 
 export async function retryWebhook(id: string) {

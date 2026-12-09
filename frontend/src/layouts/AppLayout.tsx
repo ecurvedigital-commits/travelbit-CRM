@@ -325,13 +325,19 @@ function ConnectedChannels({ collapsed }: { collapsed: boolean }) {
   });
   const { data: inboxStatus } = useQuery({
     queryKey: ['inbox', 'status'],
-    queryFn: () => api.get<{ whatsapp?: { status: string }; email?: { status: string }; meta_leads?: { status: string } }>('/inbox/status'),
+    queryFn: () => api.get<{ whatsapp?: { status: string }; email?: { status: string }; meta_leads?: { status: string }; instagram?: { status: string } }>('/inbox/status'),
     enabled: can('inbox.use'),
     staleTime: 60_000,
   });
 
-  const isConnected = (provider: 'whatsapp' | 'meta_leads' | 'smtp') => {
-    if (integrations) return integrations.find((i) => i.provider === provider)?.status === 'CONNECTED';
+  const isConnected = (provider: 'whatsapp' | 'meta_leads' | 'smtp' | 'instagram') => {
+    if (integrations) {
+      const on = (p: string) => integrations.some((i) => i.provider === p && i.status === 'CONNECTED');
+      if (provider === 'smtp') return on('smtp') || on('gmail');
+      if (provider === 'whatsapp') return on('whatsapp') || on('whatsapp2');
+      if (provider === 'instagram') return on('instagram') && on('meta_leads');
+      return on(provider);
+    }
     if (!inboxStatus) return false;
     if (provider === 'smtp') return inboxStatus.email?.status === 'CONNECTED';
     return inboxStatus[provider]?.status === 'CONNECTED';
@@ -343,7 +349,7 @@ function ConnectedChannels({ collapsed }: { collapsed: boolean }) {
   const currentTab = loc.pathname.startsWith('/inbox') ? new URLSearchParams(loc.search).get('tab') : null;
   const channels = [
     { key: 'whatsapp', label: 'WhatsApp', source: 'WHATSAPP', connected: isConnected('whatsapp'), icon: <WhatsAppIcon /> },
-    { key: 'instagram', label: 'Instagram', source: 'INSTAGRAM', connected: isConnected('meta_leads'), icon: <InstagramIcon /> },
+    { key: 'instagram', label: 'Instagram', source: 'INSTAGRAM', connected: isConnected('instagram'), icon: <InstagramIcon /> },
     { key: 'facebook', label: 'Meta / Facebook', source: 'FACEBOOK', connected: isConnected('meta_leads'), icon: <FacebookIcon /> },
     { key: 'gmail', label: 'Gmail', source: 'EMAIL', connected: isConnected('smtp'), icon: <GmailIcon /> },
     { key: 'phone', label: 'Phone Leads', source: 'CALL', connected: null, icon: <PhoneLeadsIcon /> }, // manual calls: no integration, no status dot

@@ -18,6 +18,7 @@ import { BUILTIN_FORMS } from '../services/formMapping';
 import { PROVIDERS, PROVIDER_FIELDS, publicView, saveCredentials, setStatus, type Provider } from '../integrations/registry';
 import { verifyWhatsApp } from '../integrations/whatsapp';
 import { verifySmtp } from '../integrations/email';
+import { verifyInstagram, verifyMetaApp, verifyPage } from '../integrations/meta';
 import { retryWebhook } from './webhooks.routes';
 
 const r = Router();
@@ -263,18 +264,16 @@ r.post(
   ah(async (req, res) => {
     const provider = req.params.provider as Provider;
     if (!PROVIDERS.includes(provider)) throw notFound('Integration');
-    const verifiers: Partial<Record<Provider, () => Promise<{ ok: boolean; detail: string }>>> = {
-      whatsapp: verifyWhatsApp,
-      smtp: verifySmtp,
+    const verifiers: Record<Provider, () => Promise<{ ok: boolean; detail: string }>> = {
+      meta_app: verifyMetaApp,
+      whatsapp: () => verifyWhatsApp('whatsapp'),
+      whatsapp2: () => verifyWhatsApp('whatsapp2'),
+      meta_leads: verifyPage,
+      instagram: verifyInstagram,
+      smtp: () => verifySmtp('smtp'),
+      gmail: () => verifySmtp('gmail'),
     };
-    const fn = verifiers[provider];
-    if (!fn) {
-      return res.json({
-        ok: false,
-        detail: 'Meta Lead Ads connects when its webhook verification succeeds.',
-      });
-    }
-    const result = await fn();
+    const result = await verifiers[provider]();
     await setStatus(provider, result.ok, result.ok ? undefined : result.detail);
     await audit(req, 'INTEGRATION_VERIFIED', 'Integration', provider, { ok: result.ok });
     res.json(result);

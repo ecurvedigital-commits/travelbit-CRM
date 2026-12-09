@@ -7,18 +7,25 @@ import type { Channel } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { sendWhatsAppDocument, sendWhatsAppText, type SendResult } from '../integrations/whatsapp';
 import { sendEmail } from '../integrations/email';
+import { sendSocialText } from '../integrations/meta';
 import { emitToStaff } from '../lib/socket';
 
 export function renderTemplate(body: string, vars: Record<string, string | number | null | undefined>): string {
   return body.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k) => (vars[k] === undefined || vars[k] === null ? '' : String(vars[k])));
 }
 
-export async function getConversation(customerId: string, channel: Channel, externalId?: string | null) {
+export async function getConversation(customerId: string, channel: Channel, externalId?: string | null, account?: string | null) {
   return prisma.conversation.upsert({
     where: { customerId_channel: { customerId, channel } },
-    create: { customerId, channel, externalId: externalId ?? undefined },
-    update: externalId ? { externalId } : {},
+    create: { customerId, channel, externalId: externalId ?? undefined, account: account ?? undefined },
+    update: { ...(externalId ? { externalId } : {}), ...(account ? { account } : {}) },
   });
+}
+
+/** The line (WhatsApp number / email account) a customer's chat is on, so replies go out from it. */
+async function conversationAccount(customerId: string, channel: Channel) {
+  const c = await prisma.conversation.findUnique({ where: { customerId_channel: { customerId, channel } }, select: { account: true } });
+  return c?.account ?? null;
 }
 
 export interface OutboundResult {
@@ -33,26 +40,30 @@ async function logOutbound(
   customerId: string,
   channel: Channel,
   body: string,
-  result: SendResult | { sent: true; externalId: string } | { sent: false; reason: string; fallbackUrl: string },
+  result: SendResult | { sent: true; externalId: string; account?: string } | { sent: false; reason: string; fallbackUrl: string; account?: string },
   opts: { userId?: string; subject?: string; templateName?: string; externalTo?: string; meta?: Record<string, unknown> },
 ): Promise<OutboundResult> {
-  const conv = await getConversation(customerId, channel, opts.externalTo);
-  const msg = await prisma.message.create({
-    data: {
-      conversationId: conv.id,
-      direction: 'OUTBOUND',
-      channel,
-      body,
-      subject: opts.subject,
-      templateName: opts.templateName,
-      status: result.sent ? 'SENT' : 'NOT_SENT',
-      externalId: result.sent ? result.externalId : undefined,
-      error: result.sent ? undefined : result.reason,
-      fallbackUrl: result.sent ? undefined : result.fallbackUrl,
-      sentById: opts.userId,
-      meta: (opts.meta as object) ?? undefined,
-    },
-  });
+  const conv = await getConversation(customerId, channel, opts.externalTo, result.account);
+  const meta = result.account ? { ...(opts.meta ?? {}), account: result.account } : opts.meta;
+  const data = {
+    conversationId: conv.id,
+    direction: 'OUTBOUND' as const,
+    channel,
+    body,
+    subject: opts.subject,
+    templateName: opts.templateName,
+    status: result.sent ? ('SENT' as const) : ('NOT_SENT' as const),
+    externalId: result.sent ? result.externalId : undefined,
+    error: result.sent ? undefined : result.reason,
+    fallbackUrl: result.sent ? undefined : result.fallbackUrl,
+    sentById: opts.userId,
+    meta: (meta as object) ?? undefined,
+  };
+  // Messenger / Instagram echo the CRM's own sends back through the webhook; whichever
+  // arrives first, the message is stored once (and keeps who sent it).
+  const msg = result.sent
+    ? await prisma.message.upsert({ where: { externalId: result.externalId }, create: data, update: { sentById: opts.userId, templateName: opts.templateName, subject: opts.subject } })
+    : await prisma.message.create({ data });
   await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: new Date() } });
   emitToStaff('inbox:message', { conversationId: conv.id, messageId: msg.id });
   return result.sent
@@ -63,11 +74,12 @@ async function logOutbound(
 export async function sendWhatsAppToCustomer(
   customer: { id: string; phone: string | null; whatsapp: string | null },
   text: string,
-  opts: { userId?: string; templateName?: string; pdf?: { buffer: Buffer; filename: string } } = {},
+  opts: { userId?: string; templateName?: string; pdf?: { buffer: Buffer; filename: string }; account?: string | null } = {},
 ): Promise<OutboundResult> {
   const to = customer.whatsapp || customer.phone;
   if (!to) throw new Error('Customer has no phone / WhatsApp number');
-  const result = opts.pdf ? await sendWhatsAppDocument(to, opts.pdf.buffer, opts.pdf.filename, text.slice(0, 1000), text) : await sendWhatsAppText(to, text);
+  const line = opts.account || (await conversationAccount(customer.id, 'WHATSAPP'));
+  const result = opts.pdf ? await sendWhatsAppDocument(to, opts.pdf.buffer, opts.pdf.filename, text.slice(0, 1000), text, line) : await sendWhatsAppText(to, text, line);
   return logOutbound(customer.id, 'WHATSAPP', text, result, { userId: opts.userId, templateName: opts.templateName, externalTo: to, meta: opts.pdf ? { attachment: opts.pdf.filename } : undefined });
 }
 
@@ -75,10 +87,11 @@ export async function sendEmailToCustomer(
   customer: { id: string; email: string | null },
   subject: string,
   text: string,
-  opts: { userId?: string; templateName?: string; attachments?: { filename: string; content: Buffer }[] } = {},
+  opts: { userId?: string; templateName?: string; attachments?: { filename: string; content: Buffer }[]; account?: string | null } = {},
 ): Promise<OutboundResult> {
   if (!customer.email) throw new Error('Customer has no email address');
-  const result = await sendEmail({ to: customer.email, subject, text, attachments: opts.attachments });
+  const account = (opts.account || (await conversationAccount(customer.id, 'EMAIL'))) as 'smtp' | 'gmail' | null;
+  const result = await sendEmail({ to: customer.email, subject, text, attachments: opts.attachments, provider: account });
   return logOutbound(customer.id, 'EMAIL', text, result, {
     userId: opts.userId,
     subject,
@@ -86,6 +99,14 @@ export async function sendEmailToCustomer(
     externalTo: customer.email,
     meta: opts.attachments ? { attachments: opts.attachments.map((a) => a.filename) } : undefined,
   });
+}
+
+/** Reply on Messenger / Instagram to the customer's page-scoped id from their conversation. */
+export async function sendSocialToCustomer(customerId: string, channel: 'MESSENGER' | 'INSTAGRAM', text: string, opts: { userId?: string; templateName?: string } = {}): Promise<OutboundResult> {
+  const conv = await prisma.conversation.findUnique({ where: { customerId_channel: { customerId, channel } } });
+  if (!conv?.externalId) throw new Error(`This customer has not messaged you on ${channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} yet`);
+  const result = await sendSocialText(channel, conv.externalId, text);
+  return logOutbound(customerId, channel, text, result, { userId: opts.userId, templateName: opts.templateName, externalTo: conv.externalId });
 }
 
 /** Call logs and internal notes are records, not sends: status LOGGED. */

@@ -6,22 +6,43 @@ import { ah, notFound, badRequest } from '../lib/http';
 import { requirePermission } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { customerScope } from '../services/scope';
-import { markFirstResponse, sendEmailToCustomer, sendWhatsAppToCustomer, logCallOrNote } from '../services/messaging.service';
+import { markFirstResponse, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppToCustomer, logCallOrNote } from '../services/messaging.service';
 import { getCredentials } from '../integrations/registry';
 import { getSetting } from '../lib/settings';
 
 const r = Router();
 r.use(requirePermission('inbox.use'));
 
+/** WhatsApp number / email account to send from (optional: defaults to the chat's own line). */
+const ACCOUNT = z.enum(['whatsapp', 'whatsapp2', 'smtp', 'gmail']);
+
+/** Which channels are connected, and the WhatsApp numbers / email accounts staff can send from. */
 r.get(
   '/status',
   ah(async (_req, res) => {
-    const [wa, smtp, meta] = await Promise.all([getCredentials('whatsapp'), getCredentials('smtp'), getCredentials('meta_leads')]);
+    const [wa1, wa2, smtp, gmail, page, ig] = await Promise.all(
+      (['whatsapp', 'whatsapp2', 'smtp', 'gmail', 'meta_leads', 'instagram'] as const).map((p) => getCredentials<Record<string, string>>(p)),
+    );
     const company = await getSetting('company');
+    const on = (c: typeof wa1) => c?.status === 'CONNECTED';
+    const st = (c: typeof wa1) => c?.status ?? 'NOT_CONNECTED';
+    const whatsappLines = [
+      { key: 'whatsapp', label: wa1?.config.displayNumber || 'WhatsApp number 1', status: st(wa1) },
+      { key: 'whatsapp2', label: wa2?.config.displayNumber || 'WhatsApp number 2', status: st(wa2) },
+    ].filter((_, i) => i === 0 || !!wa2); // number 2 only once it has been set up
+    const emailAccounts = [
+      { key: 'smtp', label: smtp?.config.user || 'Email account 1', status: st(smtp) },
+      { key: 'gmail', label: gmail?.config.user || 'Email account 2', status: st(gmail) },
+    ].filter((_, i) => i === 0 || !!gmail);
     res.json({
-      whatsapp: { status: wa?.status ?? 'NOT_CONNECTED', number: company.whatsapp },
-      email: { status: smtp?.status ?? 'NOT_CONNECTED', address: company.email },
-      meta_leads: { status: meta?.status ?? 'NOT_CONNECTED' },
+      whatsapp: { status: on(wa1) || on(wa2) ? 'CONNECTED' : st(wa1), number: wa1?.config.displayNumber || company.whatsapp },
+      whatsappLines,
+      email: { status: on(smtp) || on(gmail) ? 'CONNECTED' : smtp?.status ?? gmail?.status ?? 'NOT_CONNECTED', address: company.email },
+      emailAccounts,
+      gmail: { status: st(gmail) },
+      messenger: { status: st(page) },
+      instagram: { status: on(page) && on(ig) ? 'CONNECTED' : on(page) ? st(ig) : st(page) },
+      meta_leads: { status: st(page) },
     });
   }),
 );
@@ -62,15 +83,16 @@ r.get(
 
 r.post(
   '/conversations/:id/reply',
-  validate(z.object({ text: z.string().min(1).max(4000), subject: z.string().max(200).optional(), templateKey: z.string().optional() })),
+  validate(z.object({ text: z.string().min(1).max(4000), subject: z.string().max(200).optional(), templateKey: z.string().optional(), account: ACCOUNT.optional() })),
   ah(async (req, res) => {
     const c = await prisma.conversation.findFirst({ where: { id: req.params.id, customer: customerScope(req) }, include: { customer: true } });
     if (!c) throw notFound('Conversation');
     if (c.channel === 'WHATSAPP' && !c.customer.whatsapp && !c.customer.phone) throw badRequest('This customer has no phone / WhatsApp number');
     if (c.channel === 'EMAIL' && !c.customer.email) throw badRequest('This customer has no email address');
     let result;
-    if (c.channel === 'WHATSAPP') result = await sendWhatsAppToCustomer(c.customer, req.body.text, { userId: req.user!.id, templateName: req.body.templateKey });
-    else if (c.channel === 'EMAIL') result = await sendEmailToCustomer(c.customer, req.body.subject || 'Re: Your TravelBit Holidays enquiry', req.body.text, { userId: req.user!.id, templateName: req.body.templateKey });
+    if (c.channel === 'WHATSAPP') result = await sendWhatsAppToCustomer(c.customer, req.body.text, { userId: req.user!.id, templateName: req.body.templateKey, account: req.body.account });
+    else if (c.channel === 'EMAIL') result = await sendEmailToCustomer(c.customer, req.body.subject || 'Re: Your TravelBit Holidays enquiry', req.body.text, { userId: req.user!.id, templateName: req.body.templateKey, account: req.body.account });
+    else if (c.channel === 'MESSENGER' || c.channel === 'INSTAGRAM') result = await sendSocialToCustomer(c.customerId, c.channel, req.body.text, { userId: req.user!.id, templateName: req.body.templateKey });
     else if (c.channel === 'CALL') {
       await logCallOrNote(c.customerId, 'CALL', req.body.text, req.user!.id);
       return res.json({ sent: false, status: 'LOGGED' });
@@ -84,14 +106,14 @@ r.post(
 /**
  * A tab groups the customers to chat with for one channel: everyone with a conversation on
  * that medium, plus every lead whose enquiry came from that source, so a fresh Instagram or
- * Facebook lead appears before anyone has replied. Instagram/Facebook leads arrive through
- * lead forms (no DM integration), so staff reply to them on WhatsApp, email or phone.
+ * Facebook lead appears before anyone has replied. Instagram/Facebook tabs hold both direct
+ * messages (Instagram DMs / Messenger) and lead-form leads.
  */
 const TABS = {
-  all: { mediums: ['WHATSAPP', 'EMAIL', 'CALL'], sources: [] },
+  all: { mediums: ['WHATSAPP', 'EMAIL', 'CALL', 'MESSENGER', 'INSTAGRAM'], sources: [] },
   whatsapp: { mediums: ['WHATSAPP'], sources: ['WHATSAPP', 'WHATSAPP_CLICK'] },
-  instagram: { mediums: [], sources: ['INSTAGRAM'] },
-  facebook: { mediums: [], sources: ['FACEBOOK', 'META_LEAD_AD'] },
+  instagram: { mediums: ['INSTAGRAM'], sources: ['INSTAGRAM'] },
+  facebook: { mediums: ['MESSENGER'], sources: ['FACEBOOK', 'META_LEAD_AD'] },
   gmail: { mediums: ['EMAIL'], sources: ['EMAIL'] },
   phone: { mediums: ['CALL'], sources: ['CALL', 'MISSED_CALL'] },
 } as const satisfies Record<string, { mediums: readonly Channel[]; sources: readonly EnquirySource[] }>;
@@ -178,6 +200,7 @@ r.get(
         email: true,
         city: true,
         enquiries: { where: { deletedAt: null, isStub: false }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, code: true, status: true, source: true, packageInterest: true } },
+        conversations: { where: { channel: { not: 'NOTE' } }, select: { channel: true, account: true, lastMessageAt: true } },
       },
     });
     if (!customer) throw notFound('Customer');
@@ -195,22 +218,36 @@ r.get(
 /** Message a customer on any channel; calls and internal notes are logged, not sent. */
 r.post(
   '/start',
-  validate(z.object({ customerId: z.string(), channel: z.enum(['WHATSAPP', 'EMAIL', 'CALL', 'NOTE']), text: z.string().trim().min(1).max(4000), subject: z.string().max(200).optional() })),
+  validate(
+    z.object({
+      customerId: z.string(),
+      channel: z.enum(['WHATSAPP', 'EMAIL', 'MESSENGER', 'INSTAGRAM', 'CALL', 'NOTE']),
+      text: z.string().trim().min(1).max(4000),
+      subject: z.string().max(200).optional(),
+      account: ACCOUNT.optional(),
+    }),
+  ),
   ah(async (req, res) => {
     const customer = await prisma.customer.findFirst({ where: { id: req.body.customerId, ...customerScope(req) } });
     if (!customer) throw notFound('Customer');
-    const channel = req.body.channel as 'WHATSAPP' | 'EMAIL' | 'CALL' | 'NOTE';
+    const channel = req.body.channel as 'WHATSAPP' | 'EMAIL' | 'MESSENGER' | 'INSTAGRAM' | 'CALL' | 'NOTE';
     if (channel === 'CALL' || channel === 'NOTE') {
       await logCallOrNote(customer.id, channel, req.body.text, req.user!.id);
       if (channel === 'CALL') await markFirstResponse(customer.id);
       return res.json({ sent: false, status: 'LOGGED' });
     }
+    if (channel === 'MESSENGER' || channel === 'INSTAGRAM') {
+      const conv = await prisma.conversation.findUnique({ where: { customerId_channel: { customerId: customer.id, channel } } });
+      if (!conv?.externalId) throw badRequest(`This customer has not messaged you on ${channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger'}, so you cannot write to them there. Use WhatsApp, email or phone.`);
+    }
     if (channel === 'WHATSAPP' && !customer.whatsapp && !customer.phone) throw badRequest('This customer has no phone / WhatsApp number. Add one on the customer profile first.');
     if (channel === 'EMAIL' && !customer.email) throw badRequest('This customer has no email address. Add one on the customer profile first.');
     const result =
       channel === 'WHATSAPP'
-        ? await sendWhatsAppToCustomer(customer, req.body.text, { userId: req.user!.id })
-        : await sendEmailToCustomer(customer, req.body.subject || 'TravelBit Holidays', req.body.text, { userId: req.user!.id });
+        ? await sendWhatsAppToCustomer(customer, req.body.text, { userId: req.user!.id, account: req.body.account })
+        : channel === 'EMAIL'
+          ? await sendEmailToCustomer(customer, req.body.subject || 'TravelBit Holidays', req.body.text, { userId: req.user!.id, account: req.body.account })
+          : await sendSocialToCustomer(customer.id, channel, req.body.text, { userId: req.user!.id });
     if (result.sent) await markFirstResponse(customer.id);
     res.json(result);
   }),

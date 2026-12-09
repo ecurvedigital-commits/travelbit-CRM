@@ -317,6 +317,16 @@ export async function handleInboundWhatsApp(phoneE164: string, profileName: stri
     return { customer, enquiryId: stub.id, createdEnquiry: true };
   }
 
+  return createChatEnquiry(customer, created, text, { source: 'WHATSAPP', formName: 'WhatsApp chat', via: 'WhatsApp' });
+}
+
+/** A new enquiry from the first message of a chat (WhatsApp, Messenger or Instagram). */
+async function createChatEnquiry<C extends { id: string }>(
+  customer: C,
+  created: boolean,
+  text: string,
+  opts: { source: EnquirySource; formName: string; via: string },
+) {
   const destinationSlug = (await import('./formMapping')).detectDestination(text);
   const destination = destinationSlug ? await prisma.destination.findUnique({ where: { slug: destinationSlug } }) : null;
   const pkg = await matchPackage(text.match(/booking the (.+?) package/i)?.[1], destination?.id);
@@ -326,8 +336,8 @@ export async function handleInboundWhatsApp(phoneE164: string, profileName: stri
     data: {
       code,
       customerId: customer.id,
-      source: 'WHATSAPP',
-      formName: 'WhatsApp chat',
+      source: opts.source,
+      formName: opts.formName,
       destinationId: destination?.id ?? pkg?.destinationId,
       packageId: pkg?.id,
       packageInterest: pkg?.name,
@@ -336,9 +346,33 @@ export async function handleInboundWhatsApp(phoneE164: string, profileName: stri
       assignedAt: assignedToId ? new Date() : undefined,
     },
   });
-  await logActivity({ type: 'CREATED', title: created ? 'New contact messaged on WhatsApp' : 'Customer messaged on WhatsApp', enquiryId: e.id, customerId: customer.id });
+  await logActivity({ type: 'CREATED', title: created ? `New contact messaged on ${opts.via}` : `Customer messaged on ${opts.via}`, enquiryId: e.id, customerId: customer.id });
   await onNewEnquiry(e.id);
   return { customer, enquiryId: e.id, createdEnquiry: true };
+}
+
+/**
+ * A Messenger / Instagram DM. The sender is known by their page-scoped id (stored on the
+ * conversation), so the same person always lands on the same customer; they have no phone
+ * number until staff add one.
+ */
+export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', senderId: string, name: string | undefined, text: string) {
+  const via = channel === 'INSTAGRAM' ? 'Instagram' : 'Facebook Messenger';
+  const existing = await prisma.conversation.findFirst({ where: { channel, externalId: senderId }, include: { customer: true }, orderBy: { createdAt: 'asc' } });
+  let customer = existing?.customer ?? null;
+  let created = false;
+  if (customer?.deletedAt) customer = await prisma.customer.update({ where: { id: customer.id }, data: { deletedAt: null } });
+  if (customer && name && /^(Instagram|Facebook) contact$/.test(customer.name)) customer = await prisma.customer.update({ where: { id: customer.id }, data: { name } });
+  if (!customer) {
+    customer = await prisma.customer.create({ data: { name: name || `${channel === 'INSTAGRAM' ? 'Instagram' : 'Facebook'} contact`, tags: [channel === 'INSTAGRAM' ? 'instagram' : 'facebook'] } });
+    created = true;
+  }
+  const open = await prisma.enquiry.findFirst({
+    where: { customerId: customer.id, status: { in: [...OPEN_STATUSES] }, deletedAt: null },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (open) return { customer, enquiryId: open.id, createdEnquiry: false };
+  return createChatEnquiry(customer, created, text, { source: channel === 'INSTAGRAM' ? 'INSTAGRAM' : 'FACEBOOK', formName: channel === 'INSTAGRAM' ? 'Instagram DM' : 'Messenger chat', via });
 }
 
 const TERMINAL: EnquiryStatus[] = ['LOST', 'NOT_INTERESTED', 'INVALID'];

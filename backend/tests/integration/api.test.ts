@@ -489,6 +489,91 @@ describe('webhooks', () => {
   });
 });
 
+describe('one Meta app: Messenger, Instagram, two WhatsApp numbers', () => {
+  const secret = 'single-meta-app-secret';
+  const sign = (body: string) => 'sha256=' + crypto.createHmac('sha256', secret).update(body).digest('hex');
+  const post = (body: object) => {
+    const raw = JSON.stringify(body);
+    return request(app).post('/api/webhooks/meta').set('Content-Type', 'application/json').set('X-Hub-Signature-256', sign(raw)).send(raw);
+  };
+  const dm = (object: 'page' | 'instagram', from: string, to: string, mid: string, text: string, echo = false) => ({
+    object,
+    entry: [{ id: to, messaging: [{ sender: { id: echo ? to : from }, recipient: { id: echo ? from : to }, timestamp: Date.now(), message: { mid, text, ...(echo ? { is_echo: true } : {}) } }] }],
+  });
+
+  beforeAll(async () => {
+    const { saveCredentials, setStatus } = await import('../../src/integrations/registry');
+    await saveCredentials('meta_app', { appId: '1', appSecret: secret, verifyToken: 'one-app-token' });
+    await saveCredentials('whatsapp2', { phoneNumberId: 'PN2', businessAccountId: 'WABA2', displayNumber: '+91 88824 71930' });
+    await setStatus('whatsapp2', false, 'not verified in tests');
+  });
+
+  it('the shared verify token completes the handshake on every Meta webhook URL', async () => {
+    for (const path of ['meta', 'whatsapp', 'meta-leads']) {
+      const res = await request(app).get(`/api/webhooks/${path}?hub.mode=subscribe&hub.verify_token=one-app-token&hub.challenge=7`);
+      expect(res.text).toBe('7');
+    }
+    expect((await request(app).get('/api/webhooks/meta?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=7')).status).toBe(403);
+  });
+
+  it('rejects a Meta delivery that is not signed with a configured app secret', async () => {
+    const raw = JSON.stringify(dm('page', 'PSID-X', 'PAGE1', 'm_forged', 'hi'));
+    const res = await request(app).post('/api/webhooks/meta').set('Content-Type', 'application/json').set('X-Hub-Signature-256', 'sha256=deadbeef').send(raw);
+    expect(res.status).toBe(401);
+    expect(await prisma.message.count({ where: { externalId: 'm_forged' } })).toBe(0);
+  });
+
+  it('a Messenger message creates a Facebook lead and chat; the same sender stays one customer', async () => {
+    expect((await post(dm('page', 'PSID-1', 'PAGE1', 'm_fb_1', 'Hi, planning a Kashmir trip for 4'))).status).toBe(200);
+    await waitFor(async () => (await prisma.message.count({ where: { externalId: 'm_fb_1' } })) === 1);
+    const conv = await prisma.conversation.findFirstOrThrow({ where: { channel: 'MESSENGER', externalId: 'PSID-1' }, include: { customer: { include: { enquiries: true } } } });
+    expect(conv.unreadCount).toBe(1);
+    expect(conv.customer.enquiries).toHaveLength(1);
+    expect(conv.customer.enquiries[0].source).toBe('FACEBOOK');
+
+    await post(dm('page', 'PSID-1', 'PAGE1', 'm_fb_2', 'Any update?'));
+    await waitFor(async () => (await prisma.message.count({ where: { externalId: 'm_fb_2' } })) === 1);
+    expect(await prisma.conversation.count({ where: { channel: 'MESSENGER', externalId: 'PSID-1' } })).toBe(1);
+    expect(await prisma.enquiry.count({ where: { customerId: conv.customerId } })).toBe(1);
+
+    // A reply typed in the Page inbox arrives as an echo and is shown as outbound.
+    await post(dm('page', 'PSID-1', 'PAGE1', 'm_fb_echo', 'Sharing options shortly', true));
+    await waitFor(async () => (await prisma.message.count({ where: { externalId: 'm_fb_echo' } })) === 1);
+    expect((await prisma.message.findUniqueOrThrow({ where: { externalId: 'm_fb_echo' } })).direction).toBe('OUTBOUND');
+
+    // Replying from the CRM without a connected Page is saved as not sent, never as sent.
+    const reply = await request(app).post('/api/inbox/start').set(auth(T.SUPER_ADMIN)).send({ customerId: conv.customerId, channel: 'MESSENGER', text: 'Hello!' });
+    expect(reply.status).toBe(200);
+    expect(reply.body.sent).toBe(false);
+    expect(reply.body.status).toBe('NOT_SENT');
+  });
+
+  it('an Instagram DM lands in the Instagram tab as an Instagram lead', async () => {
+    await post(dm('instagram', 'IGSID-1', 'IG1', 'm_ig_1', 'Price for Ladakh bike trip?'));
+    await waitFor(async () => (await prisma.message.count({ where: { externalId: 'm_ig_1' } })) === 1);
+    const conv = await prisma.conversation.findFirstOrThrow({ where: { channel: 'INSTAGRAM', externalId: 'IGSID-1' }, include: { customer: { include: { enquiries: true } } } });
+    expect(conv.customer.enquiries[0].source).toBe('INSTAGRAM');
+    const tab = await request(app).get('/api/inbox/contacts?tab=instagram').set(auth(T.SUPER_ADMIN));
+    expect(tab.body.items.some((i: { customer: { id: string } }) => i.customer.id === conv.customerId)).toBe(true);
+    // Messenger and Instagram cannot be cold-messaged: only people who wrote first.
+    const other = await prisma.customer.create({ data: { name: 'No DM yet' } });
+    const res = await request(app).post('/api/inbox/start').set(auth(T.SUPER_ADMIN)).send({ customerId: other.id, channel: 'INSTAGRAM', text: 'Hi' });
+    expect(res.status).toBe(400);
+  });
+
+  it('a message to WhatsApp number 2 is filed on that line', async () => {
+    await post({
+      object: 'whatsapp_business_account',
+      entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: 'PN2' }, contacts: [{ wa_id: '919800011122', profile: { name: 'Line Two' } }], messages: [{ id: 'wamid.LINE2', from: '919800011122', type: 'text', text: { body: 'Hello' } }] } }] }],
+    });
+    await waitFor(async () => (await prisma.message.count({ where: { externalId: 'wamid.LINE2' } })) === 1);
+    const msg = await prisma.message.findUniqueOrThrow({ where: { externalId: 'wamid.LINE2' }, include: { conversation: true } });
+    expect(msg.conversation.account).toBe('whatsapp2');
+    const status = await request(app).get('/api/inbox/status').set(auth(T.SUPER_ADMIN));
+    expect(status.body.whatsappLines.map((l: { key: string }) => l.key)).toEqual(['whatsapp', 'whatsapp2']);
+  });
+});
+
 describe('chat workspace (sidebar channels)', () => {
   let custId: string;
   beforeAll(async () => {

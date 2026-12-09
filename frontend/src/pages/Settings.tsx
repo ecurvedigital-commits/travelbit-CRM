@@ -844,30 +844,59 @@ function Websites() {
 }
 
 /* ───────── Integrations ───────── */
+const MetaIcon = () => (
+  <span className="flex items-center -space-x-1.5">
+    <FacebookIcon className="h-4 w-4 ring-1 ring-white rounded-full" />
+    <InstagramIcon className="h-4 w-4 bg-white rounded-md ring-1 ring-white" />
+  </span>
+);
+
 const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?: string; icon: JSX.Element }> = {
+  meta_app: {
+    title: 'Meta app (one app for WhatsApp, Messenger, Instagram & Lead Ads)',
+    subtitle:
+      'From developers.facebook.com → your app → App settings → Basic (App ID, App secret). The System user token comes from Business settings → System users, with the app, both WhatsApp accounts, the Page and Instagram assigned. Use the webhook URL below for WhatsApp, Page and Instagram webhooks, with the same verify token.',
+    webhook: '/api/webhooks/meta',
+    icon: <MetaIcon />,
+  },
   whatsapp: {
-    title: 'WhatsApp Cloud API (Meta)',
-    subtitle: 'Send and receive WhatsApp messages directly from the CRM Inbox and Enquiry 360°.',
-    webhook: '/api/webhooks/whatsapp',
+    title: 'WhatsApp number 1',
+    subtitle: 'From the app → WhatsApp → API Setup. Leave the token, secret and verify token blank to use the Meta app ones.',
+    icon: <WhatsAppIcon className="h-5 w-5" />,
+  },
+  whatsapp2: {
+    title: 'WhatsApp number 2',
+    subtitle: 'A second WhatsApp number (same or another WhatsApp Business Account). Replies go out from the number the customer wrote to.',
     icon: <WhatsAppIcon className="h-5 w-5" />,
   },
   meta_leads: {
-    title: 'Meta / Facebook & Instagram Lead Ads',
-    subtitle: 'Capture Facebook and Instagram Lead Ad submissions in real time.',
-    webhook: '/api/webhooks/meta-leads',
-    icon: (
-      <span className="flex items-center -space-x-1.5">
-        <FacebookIcon className="h-4 w-4 ring-1 ring-white rounded-full" />
-        <InstagramIcon className="h-4 w-4 bg-white rounded-md ring-1 ring-white" />
-      </span>
-    ),
+    title: 'Facebook Page (Messenger + Lead Ads)',
+    subtitle: 'Page messages appear in Chat → Facebook and Lead Ad forms (Facebook and Instagram) become enquiries. The Page token is fetched automatically with the System user token.',
+    icon: <MetaIcon />,
+  },
+  instagram: {
+    title: 'Instagram direct messages',
+    subtitle: 'The Instagram professional account linked to the Facebook Page above. DMs appear in Chat → Instagram; replies are possible within 24 hours of the customer’s last message.',
+    icon: <InstagramIcon className="h-5 w-5" />,
   },
   smtp: {
-    title: 'Email / Gmail (SMTP)',
-    subtitle: 'Send quotations, booking vouchers, invoices and email replies from the CRM.',
+    title: 'Email account 1',
+    subtitle: 'Business email (e.g. info@travelbitholidays.co via Hostinger: smtp.hostinger.com, port 465, TLS true). Used by default for quotations, vouchers, invoices and replies.',
+    icon: <GmailIcon className="h-5 w-5" />,
+  },
+  gmail: {
+    title: 'Email account 2',
+    subtitle: 'A second mailbox, e.g. Gmail with an App Password (smtp.gmail.com, port 465, TLS true). Choose it in the chat’s “From”, and it is used automatically if account 1 is offline.',
     icon: <GmailIcon className="h-5 w-5" />,
   },
 };
+
+const PROVIDER_GROUPS: { title: string; hint: string; keys: string[] }[] = [
+  { title: 'Meta app', hint: 'Set this up first: the channels below use its secret, verify token and System user token.', keys: ['meta_app'] },
+  { title: 'WhatsApp', hint: 'Up to two WhatsApp numbers. Incoming chats are filed under the number they came in on.', keys: ['whatsapp', 'whatsapp2'] },
+  { title: 'Facebook & Instagram', hint: 'Messenger and Instagram DMs in the chat, plus Lead Ad forms as enquiries.', keys: ['meta_leads', 'instagram'] },
+  { title: 'Email', hint: 'Two sending accounts. Staff pick the “From” account in the chat.', keys: ['smtp', 'gmail'] },
+];
 
 function Integrations() {
   const { data, isLoading, error } = useQuery<any[]>({ queryKey: ['integrations'], queryFn: () => api.get('/settings/integrations') });
@@ -882,19 +911,21 @@ function Integrations() {
         <b>{connectedCount} of {items.length}</b> integrations verified. “Connected” appears only after the provider confirms your credentials. Saving new credentials resets status until you click <b>Verify</b>. All secrets are encrypted with AES-256-GCM at rest.
       </Notice>
 
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-bold uppercase tracking-wider text-forest">Lead &amp; Chat Channels</h3>
-            <p className="text-xs text-ink-muted">Connect WhatsApp, email and social lead forms where leads arrive.</p>
+      {PROVIDER_GROUPS.map((g) => {
+        const group = items.filter((p) => g.keys.includes(p.provider));
+        if (!group.length) return null;
+        return (
+          <div key={g.title} className="space-y-3">
+            <div>
+              <h3 className="text-sm font-bold uppercase tracking-wider text-forest">{g.title}</h3>
+              <p className="text-xs text-ink-muted">{g.hint}</p>
+            </div>
+            {group.map((p) => (
+              <Provider key={p.provider} p={p} />
+            ))}
           </div>
-        </div>
-        <div className="space-y-4">
-          {items.map((p) => (
-            <Provider key={p.provider} p={p} />
-          ))}
-        </div>
-      </div>
+        );
+      })}
     </div>
   );
 }

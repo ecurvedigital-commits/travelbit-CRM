@@ -1,17 +1,44 @@
 import { prisma } from '../lib/prisma';
 import { decrypt, encrypt } from '../lib/crypto';
+import { env } from '../config/env';
 
-export type Provider = 'whatsapp' | 'smtp' | 'meta_leads';
+export type Provider = 'meta_app' | 'whatsapp' | 'whatsapp2' | 'meta_leads' | 'instagram' | 'smtp' | 'gmail';
+
+type FieldDef = { key: string; label: string; secret?: boolean; optional?: boolean };
+
+/**
+ * One Meta app covers WhatsApp, Messenger, Instagram and Lead Ads: its App secret, webhook
+ * verify token and System-user token live in `meta_app`, and the channel entries fall back
+ * to them. The per-channel token/secret fields stay (optional) for setups that use separate apps.
+ */
+const waFields = (n: string): FieldDef[] => [
+  { key: 'phoneNumberId', label: `Phone number ID (${n})` },
+  { key: 'businessAccountId', label: 'WhatsApp Business Account ID' },
+  { key: 'displayNumber', label: 'Display number (e.g. +91 88517 70775)', optional: true },
+  { key: 'accessToken', label: 'Access token (blank = use the Meta app token)', secret: true, optional: true },
+  { key: 'appSecret', label: 'App secret (blank = use the Meta app secret)', secret: true, optional: true },
+  { key: 'verifyToken', label: 'Webhook verify token (blank = use the Meta app one)', secret: true, optional: true },
+];
 
 /** Fields each provider needs. `secret: true` fields are never returned to the browser. */
-export const PROVIDER_FIELDS: Record<Provider, { key: string; label: string; secret?: boolean; optional?: boolean }[]> = {
-  whatsapp: [
-    { key: 'phoneNumberId', label: 'Phone number ID' },
-    { key: 'businessAccountId', label: 'WhatsApp Business Account ID' },
-    { key: 'accessToken', label: 'Permanent access token', secret: true },
-    { key: 'appSecret', label: 'App secret (webhook signature)', secret: true },
-    { key: 'verifyToken', label: 'Webhook verify token', secret: true },
-    { key: 'displayNumber', label: 'Display number', optional: true },
+export const PROVIDER_FIELDS: Record<Provider, FieldDef[]> = {
+  meta_app: [
+    { key: 'appId', label: 'App ID' },
+    { key: 'appSecret', label: 'App secret', secret: true },
+    { key: 'verifyToken', label: 'Webhook verify token (any text you choose)', secret: true },
+    { key: 'systemUserToken', label: 'System user access token (never expires)', secret: true },
+  ],
+  whatsapp: waFields('number 1'),
+  whatsapp2: waFields('number 2'),
+  meta_leads: [
+    { key: 'pageId', label: 'Facebook Page ID' },
+    { key: 'pageAccessToken', label: 'Page access token (blank = fetched with the System user token)', secret: true, optional: true },
+    { key: 'appSecret', label: 'App secret (blank = use the Meta app secret)', secret: true, optional: true },
+    { key: 'verifyToken', label: 'Webhook verify token (blank = use the Meta app one)', secret: true, optional: true },
+  ],
+  instagram: [
+    { key: 'igAccountId', label: 'Instagram account ID (professional account linked to the Page)' },
+    { key: 'username', label: 'Instagram username', optional: true },
   ],
   smtp: [
     { key: 'host', label: 'SMTP host' },
@@ -19,15 +46,22 @@ export const PROVIDER_FIELDS: Record<Provider, { key: string; label: string; sec
     { key: 'secure', label: 'Use TLS (true/false)', optional: true },
     { key: 'user', label: 'Username' },
     { key: 'pass', label: 'Password / app password', secret: true },
-    { key: 'from', label: 'From address (e.g. TravelBit Holidays <info@travelbitholidays.co.in>)' },
+    { key: 'from', label: 'From address (e.g. TravelBit Holidays <info@travelbitholidays.co>)' },
   ],
-  meta_leads: [
-    { key: 'pageId', label: 'Facebook Page ID' },
-    { key: 'pageAccessToken', label: 'Page access token', secret: true },
-    { key: 'appSecret', label: 'App secret', secret: true },
-    { key: 'verifyToken', label: 'Webhook verify token', secret: true },
+  gmail: [
+    { key: 'host', label: 'SMTP host (smtp.gmail.com)' },
+    { key: 'port', label: 'Port (587 or 465)' },
+    { key: 'secure', label: 'Use TLS (true for 465, false for 587)', optional: true },
+    { key: 'user', label: 'Email address (e.g. travelbitholidays@gmail.com)' },
+    { key: 'pass', label: 'App password', secret: true },
+    { key: 'from', label: 'From address (e.g. TravelBit Holidays <travelbitholidays@gmail.com>)' },
   ],
 };
+
+export const WHATSAPP_LINES = ['whatsapp', 'whatsapp2'] as const;
+export type WhatsAppLine = (typeof WHATSAPP_LINES)[number];
+export const EMAIL_ACCOUNTS = ['smtp', 'gmail'] as const;
+export type EmailAccount = (typeof EMAIL_ACCOUNTS)[number];
 
 export const PROVIDERS = Object.keys(PROVIDER_FIELDS) as Provider[];
 
@@ -88,4 +122,23 @@ export async function publicView() {
     }));
     return { provider: p, status: row?.status || 'NOT_CONNECTED', lastVerifiedAt: row?.lastVerifiedAt, lastError: row?.lastError, fields };
   });
+}
+
+export interface MetaAppConfig {
+  appId?: string;
+  appSecret?: string;
+  verifyToken?: string;
+  systemUserToken?: string;
+}
+
+/** Every App secret configured anywhere: a webhook is genuine if it is signed with any of them. */
+export async function metaAppSecrets(): Promise<string[]> {
+  const rows = await Promise.all((['meta_app', 'whatsapp', 'whatsapp2', 'meta_leads'] as Provider[]).map((p) => getCredentials<{ appSecret?: string }>(p)));
+  return [...new Set(rows.map((r) => r?.config.appSecret).filter((s): s is string => !!s))];
+}
+
+/** Every webhook verify token configured anywhere (plus the legacy env one). */
+export async function metaVerifyTokens(): Promise<string[]> {
+  const rows = await Promise.all((['meta_app', 'whatsapp', 'whatsapp2', 'meta_leads'] as Provider[]).map((p) => getCredentials<{ verifyToken?: string }>(p)));
+  return [...new Set([...rows.map((r) => r?.config.verifyToken), env.WHATSAPP_VERIFY_TOKEN].filter((s): s is string => !!s))];
 }

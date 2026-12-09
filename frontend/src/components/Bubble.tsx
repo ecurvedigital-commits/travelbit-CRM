@@ -3,7 +3,8 @@ import { Mail, MessageCircle, Phone, StickyNote } from 'lucide-react';
 import { StatusPill } from './StatusChip';
 import { dateTime } from '../utils/format';
 
-const LABEL: Record<string, string> = { WHATSAPP: 'WhatsApp', EMAIL: 'Email', CALL: 'Call log', SMS: 'SMS', NOTE: 'Internal note' };
+const LABEL: Record<string, string> = { WHATSAPP: 'WhatsApp', EMAIL: 'Email', MESSENGER: 'Messenger', INSTAGRAM: 'Instagram', CALL: 'Call log', SMS: 'SMS', NOTE: 'Internal note' };
+const ACCOUNT_LABEL: Record<string, string> = { whatsapp: 'no. 1', whatsapp2: 'no. 2', smtp: 'account 1', gmail: 'account 2' };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function Bubble({ m }: { m: any }) {
@@ -39,11 +40,16 @@ export function Bubble({ m }: { m: any }) {
         )}
       >
         <div className="mb-0.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider opacity-60">
-          {m.channel === 'WHATSAPP' ? <MessageCircle className="h-3 w-3" /> : m.channel === 'EMAIL' ? <Mail className="h-3 w-3" /> : <Phone className="h-3 w-3" />}
-          {LABEL[m.channel] ?? m.channel} {m.templateName && `· ${m.templateName}`}
+          {m.channel === 'WHATSAPP' || m.channel === 'MESSENGER' || m.channel === 'INSTAGRAM' ? <MessageCircle className="h-3 w-3" /> : m.channel === 'EMAIL' ? <Mail className="h-3 w-3" /> : <Phone className="h-3 w-3" />}
+          {LABEL[m.channel] ?? m.channel} {m.meta?.account && ACCOUNT_LABEL[m.meta.account] && `· ${ACCOUNT_LABEL[m.meta.account]}`} {m.templateName && `· ${m.templateName}`}
         </div>
         {m.subject && <div className="font-semibold">{m.subject}</div>}
         <div className="whitespace-pre-wrap break-words">{m.body}</div>
+        {m.mediaUrl && /^https:\/\//.test(m.mediaUrl) && (
+          <a href={m.mediaUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold underline">
+            Open attachment
+          </a>
+        )}
         <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] opacity-70">
           {m.sentBy?.name && <span>{m.sentBy.name} ·</span>}
           {dateTime(m.createdAt)}
