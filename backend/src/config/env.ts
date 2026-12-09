@@ -3,7 +3,11 @@ import { z } from 'zod';
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  PORT: z.coerce.number().default(4000),
+  /** A port number, or a socket/pipe path: some hosting runners (Hostinger web apps) pass a path. */
+  PORT: z
+    .string()
+    .default('4000')
+    .transform((v): number | string => (/^\d+$/.test(v.trim()) ? Number(v) : v)),
   APP_URL: z.string().default('http://localhost:5173'),
   API_URL: z.string().default('http://localhost:4000'),
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
