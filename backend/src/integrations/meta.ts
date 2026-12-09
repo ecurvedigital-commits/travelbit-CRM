@@ -19,9 +19,9 @@ export interface InstagramConfig {
 
 export type SocialSendResult = { sent: true; externalId: string } | { sent: false; reason: string; fallbackUrl: string };
 
-async function graphGet<T>(path: string, token: string): Promise<T> {
+async function graphGet<T>(path: string, token: string, timeoutMs = 15_000): Promise<T> {
   const sep = path.includes('?') ? '&' : '?';
-  const res = await fetch(`${GRAPH}${path}${sep}access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(15_000) });
+  const res = await fetch(`${GRAPH}${path}${sep}access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(timeoutMs) });
   const body = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
   if (!res.ok) throw new Error(body?.error?.message || `Graph API error ${res.status}`);
   return body;
@@ -48,10 +48,10 @@ export async function pageConfig(): Promise<PageConfig | null> {
   return (await getCredentials<PageConfig>('meta_leads'))?.config ?? null;
 }
 
-export async function graphWithPage<T>(path: string): Promise<T> {
+export async function graphWithPage<T>(path: string, timeoutMs?: number): Promise<T> {
   const page = await pageConfig();
   if (!page?.pageId) throw new Error('Facebook Page not configured');
-  return graphGet<T>(path, await pageToken(page));
+  return graphGet<T>(path, await pageToken(page), timeoutMs);
 }
 
 /** Name of a Messenger / Instagram sender, best effort. */

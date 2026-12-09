@@ -33,7 +33,7 @@ export async function syncMetaLeads(): Promise<{ forms: number; imported: number
   const page = await pageConfig();
   if (!page?.pageId) throw new Error('Facebook Page not configured');
 
-  const formsRes = await graphWithPage<{ data?: { id: string; name?: string }[] }>(`/${page.pageId}/leadgen_forms?fields=id,name&limit=25`);
+  const formsRes = await graphWithPage<{ data?: { id: string; name?: string }[] }>(`/${page.pageId}/leadgen_forms?fields=id,name&limit=25`, 30_000);
   const forms = formsRes.data ?? [];
   let imported = 0;
   let skipped = 0;
@@ -41,6 +41,7 @@ export async function syncMetaLeads(): Promise<{ forms: number; imported: number
   for (const form of forms) {
     const leadsRes = await graphWithPage<{ data?: GraphLead[] }>(
       `/${form.id}/leads?fields=id,created_time,field_data,campaign_name,ad_name,platform&limit=50`,
+      30_000,
     );
     for (const lead of leadsRes.data ?? []) {
       const exists = await prisma.webhookEvent.findUnique({ where: { provider_eventId: { provider: 'meta_leads', eventId: lead.id } } });
@@ -81,9 +82,18 @@ export async function syncSocialConversations(platform: 'messenger' | 'instagram
   const ownIds = new Set([page.pageId, ...(igCfg?.igAccountId ? [igCfg.igAccountId] : [])]);
   const channel = platform === 'instagram' ? 'INSTAGRAM' : 'MESSENGER';
 
-  const res = await graphWithPage<{ data?: GraphConversation[] }>(
-    `/${page.pageId}/conversations?platform=${platform}&fields=id,updated_time,participants,messages.limit(25){id,message,from,created_time}&limit=25`,
-  );
+  // Meta is slow on conversation history: list the chats first (light call), then fetch
+  // each chat's recent messages separately, so no single request runs into the timeout.
+  const list = await graphWithPage<{ data?: GraphConversation[] }>(`/${page.pageId}/conversations?platform=${platform}&fields=id,updated_time,participants&limit=20`, 45_000);
+  const res: { data: GraphConversation[] } = { data: [] };
+  for (const gc of list.data ?? []) {
+    try {
+      const m = await graphWithPage<{ data?: GraphMessage[] }>(`/${gc.id}/messages?fields=id,message,from,created_time&limit=20`, 30_000);
+      res.data.push({ ...gc, messages: { data: m.data ?? [] } });
+    } catch {
+      // one slow or inaccessible chat must not stop the rest
+    }
+  }
 
   let convCount = 0;
   let msgCount = 0;
@@ -130,7 +140,8 @@ export async function syncSocialConversations(platform: 'messenger' | 'instagram
 
 /** Meta's error, with the fix spelled out for the usual missing-permission cases. */
 function explain(e: unknown, what: string): string {
-  const msg = (e as Error).message || 'Unknown error';
+  const raw = (e as Error).message || 'Unknown error';
+  const msg = /abort|timeout/i.test(raw) ? 'Meta took too long to answer; try Sync again in a minute' : raw;
   const perms = ['pages_manage_ads', 'leads_retrieval', 'pages_messaging', 'pages_read_engagement', 'pages_manage_metadata', 'instagram_manage_messages', 'instagram_basic'].filter((p) => msg.includes(p));
   if (perms.length) return `${what}: Meta needs the ${perms.join(', ')} permission. Generate the System user token again with it ticked and paste it under Meta app.`;
   if (/permission|#200|#10\b|#230/i.test(msg)) return `${what}: Meta refused (${msg}). Check the System user token has the Page and its permissions (pages_manage_ads and leads_retrieval for Lead Ads; pages_messaging for Messenger; instagram_manage_messages for Instagram).`;
