@@ -7,6 +7,8 @@ import { requirePermission } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { customerScope } from '../services/scope';
 import { markFirstResponse, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppToCustomer, logCallOrNote } from '../services/messaging.service';
+import { normalizePhone } from '../lib/phone';
+import { nextEnquiryCode } from '../lib/codes';
 import { getCredentials } from '../integrations/registry';
 import { syncMetaLeads, syncSocialConversations } from '../integrations/metaSync';
 import { syncImapEmails } from '../integrations/emailSync';
@@ -129,6 +131,7 @@ r.get(
     const or: Prisma.CustomerWhereInput[] = [];
     if (tab.mediums.length) or.push({ conversations: { some: { channel: { in: [...tab.mediums] } } } });
     if (tab.sources.length) or.push({ enquiries: { some: { source: { in: [...tab.sources] }, deletedAt: null, isStub: false } } });
+    if (tabKey === 'phone') or.push({ phone: { not: null } });
     const and: Prisma.CustomerWhereInput[] = [customerScope(req), { OR: or }];
     const q = String(req.query.q || '').trim();
     if (q) {
@@ -295,6 +298,42 @@ r.post(
       ok: false,
       detail: 'WhatsApp Cloud API does not expose pre-webhook chat history via REST. All new messages & leads arrive live once your Meta webhook is connected.',
     });
+  }),
+);
+
+r.post(
+  '/phone-lead',
+  validate(
+    z.object({
+      name: z.string().min(1).max(120),
+      phone: z.string().min(6).max(30),
+      packageInterest: z.string().max(200).optional(),
+      note: z.string().max(2000).optional(),
+    }),
+  ),
+  ah(async (req, res) => {
+    const phone = normalizePhone(req.body.phone) || req.body.phone.trim();
+    let customer = await prisma.customer.findFirst({ where: { phone } });
+    if (!customer) {
+      customer = await prisma.customer.create({
+        data: { name: req.body.name.trim(), phone },
+      });
+    }
+    const code = await nextEnquiryCode();
+    await prisma.enquiry.create({
+      data: {
+        code,
+        customerId: customer.id,
+        source: 'CALL',
+        status: 'NEW',
+        packageInterest: req.body.packageInterest?.trim() || undefined,
+        assignedToId: req.user!.id,
+      },
+    });
+    const noteText = req.body.note?.trim() || `Inbound phone lead${req.body.packageInterest ? ` – ${req.body.packageInterest.trim()}` : ''}`;
+    await logCallOrNote(customer.id, 'CALL', noteText, req.user!.id);
+    await markFirstResponse(customer.id);
+    res.json({ ok: true, customerId: customer.id, code });
   }),
 );
 

@@ -8,10 +8,10 @@ import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'r
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, ExternalLink, Mail, MessageCircle, Phone, RefreshCw, Send, StickyNote, UserRound } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Mail, MessageCircle, Phone, Plus, RefreshCw, Send, StickyNote, UserRound } from 'lucide-react';
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
-import { Avatar, Empty, ErrorBox, Loading, Notice, PageHeader, useToast } from '../components/ui';
+import { Avatar, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Textarea, useToast } from '../components/ui';
 import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } from '../components/ChannelIcons';
 import { SendResult, type SendResultData } from '../components/SendResult';
 import { EnquiryStatus } from '../components/StatusChip';
@@ -51,6 +51,7 @@ function Workspace({ customerId }: { customerId?: string }) {
   const query = useDeferredValue(q.trim());
   const [unread, setUnread] = useState(false);
   const [accountFilter, setAccountFilter] = useState('');
+  const [phoneModal, setPhoneModal] = useState(false);
 
   useEffect(() => setAccountFilter(''), [tab.key]);
 
@@ -110,6 +111,11 @@ function Workspace({ customerId }: { customerId?: string }) {
             {canSyncTab && (
               <button type="button" className="btn-outline btn-sm" disabled={sync.isPending} onClick={() => sync.mutate()}>
                 <RefreshCw className={`h-3.5 w-3.5 ${sync.isPending ? 'animate-spin' : ''}`} /> {sync.isPending ? 'Syncing…' : 'Sync old data'}
+              </button>
+            )}
+            {tab.key === 'phone' && (
+              <button type="button" className="btn-primary btn-sm" onClick={() => setPhoneModal(true)}>
+                <Plus className="h-3.5 w-3.5" /> Add Phone Lead
               </button>
             )}
             {can('settings.system') && (
@@ -175,7 +181,78 @@ function Workspace({ customerId }: { customerId?: string }) {
           )}
         </section>
       </div>
+      <AddPhoneLeadModal
+        open={phoneModal}
+        onClose={() => setPhoneModal(false)}
+        onCreated={(cid) => {
+          setPhoneModal(false);
+          nav(chatLink(cid, 'phone'));
+        }}
+      />
     </div>
+  );
+}
+
+function AddPhoneLeadModal({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (customerId: string) => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [pkg, setPkg] = useState('');
+  const [note, setNote] = useState('');
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.post<{ ok: boolean; customerId: string; code: string }>('/inbox/phone-lead', {
+        name,
+        phone,
+        packageInterest: pkg || undefined,
+        note: note || undefined,
+      }),
+    onSuccess: (r) => {
+      toast.success(`Phone lead ${r.code} added`);
+      setName('');
+      setPhone('');
+      setPkg('');
+      setNote('');
+      qc.invalidateQueries({ queryKey: ['inbox'] });
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      onCreated(r.customerId);
+    },
+    onError: toast.error,
+  });
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Add Phone Lead"
+      footer={
+        <>
+          <button type="button" className="btn-outline btn-sm" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn-primary btn-sm" disabled={!name.trim() || !phone.trim() || save.isPending} onClick={() => save.mutate()}>
+            {save.isPending ? 'Saving…' : 'Save Phone Lead'}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label="Customer name">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Rajesh Kumar" autoFocus />
+        </Field>
+        <Field label="Phone number">
+          <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="e.g. +91 98XXXXXXXX" inputMode="tel" />
+        </Field>
+        <Field label="Package / requirement (optional)">
+          <Input value={pkg} onChange={(e) => setPkg(e.target.value)} placeholder="e.g. Char Dham Yatra 5N/6D" />
+        </Field>
+        <Field label="Call note (optional)">
+          <Textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Summary of the call…" />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 
