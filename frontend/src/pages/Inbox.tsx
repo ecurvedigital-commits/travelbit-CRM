@@ -8,7 +8,7 @@ import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'r
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, ExternalLink, Mail, MessageCircle, Phone, Send, StickyNote, UserRound } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Mail, MessageCircle, Phone, RefreshCw, Send, StickyNote, UserRound } from 'lucide-react';
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Avatar, Empty, ErrorBox, Loading, Notice, PageHeader, useToast } from '../components/ui';
@@ -42,22 +42,43 @@ function LegacyConversation({ id }: { id: string }) {
 
 function Workspace({ customerId }: { customerId?: string }) {
   const nav = useNavigate();
+  const toast = useToast();
+  const qc = useQueryClient();
   const { can } = useAuth();
   const [sp] = useSearchParams();
   const tab = tabByKey(sp.get('tab'));
   const [q, setQ] = useState('');
   const query = useDeferredValue(q.trim());
   const [unread, setUnread] = useState(false);
+  const [accountFilter, setAccountFilter] = useState('');
+
+  useEffect(() => setAccountFilter(''), [tab.key]);
 
   const status = useQuery<InboxStatus>({ queryKey: ['inbox', 'status'], queryFn: () => api.get('/inbox/status'), staleTime: 60_000 });
   const isOn = (k?: StatusKey) => !!k && status.data?.[k]?.status === 'CONNECTED';
   const contacts = useQuery<any>({
-    queryKey: ['inbox', 'contacts', tab.key, query, unread],
-    queryFn: () => api.get(`/inbox/contacts${qs({ tab: tab.key, q: query, unread: unread ? 'true' : '' })}`),
+    queryKey: ['inbox', 'contacts', tab.key, query, unread, accountFilter],
+    queryFn: () => api.get(`/inbox/contacts${qs({ tab: tab.key, q: query, unread: unread ? 'true' : '', account: accountFilter })}`),
     refetchInterval: 30_000,
     placeholderData: (p: any) => p,
   });
+  const sync = useMutation({
+    mutationFn: () =>
+      api.post<{ ok: boolean; detail: string }>('/inbox/sync', {
+        channel: tab.key,
+        account: accountFilter || undefined,
+      }),
+    onSuccess: (r) => {
+      if (r.ok) toast.success(r.detail);
+      else toast.info(r.detail);
+      qc.invalidateQueries({ queryKey: ['inbox'] });
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+    },
+    onError: toast.error,
+  });
   const goTab = (key: string) => nav(customerId ? chatLink(customerId, key as ChannelTab['key']) : `/inbox?tab=${key}`);
+  const switchableLines = tab.key === 'gmail' ? status.data?.emailAccounts : tab.key === 'whatsapp' ? status.data?.whatsappLines : undefined;
+  const canSyncTab = tab.key === 'gmail' || tab.key === 'facebook' || tab.key === 'instagram' || tab.key === 'whatsapp';
 
   return (
     <div>
@@ -70,11 +91,33 @@ function Workspace({ customerId }: { customerId?: string }) {
         }
         subtitle={tab.subtitle}
         actions={
-          can('settings.system') ? (
-            <Link to="/settings?tab=integrations" className="btn-outline btn-sm">
-              Configure channels
-            </Link>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            {switchableLines && switchableLines.length > 0 && (
+              <select
+                className="input !w-auto !py-1.5 text-xs font-medium"
+                value={accountFilter}
+                onChange={(e) => setAccountFilter(e.target.value)}
+                aria-label="Switch account"
+              >
+                <option value="">All {tab.key === 'gmail' ? 'email accounts' : 'WhatsApp lines'}</option>
+                {switchableLines.map((l) => (
+                  <option key={l.key} value={l.key}>
+                    {l.label} ({l.status === 'CONNECTED' ? 'Online' : 'Offline'})
+                  </option>
+                ))}
+              </select>
+            )}
+            {canSyncTab && (
+              <button type="button" className="btn-outline btn-sm" disabled={sync.isPending} onClick={() => sync.mutate()}>
+                <RefreshCw className={`h-3.5 w-3.5 ${sync.isPending ? 'animate-spin' : ''}`} /> {sync.isPending ? 'Syncing…' : 'Sync old data'}
+              </button>
+            )}
+            {can('settings.system') && (
+              <Link to="/settings?tab=integrations" className="btn-outline btn-sm">
+                Configure channels
+              </Link>
+            )}
+          </div>
         }
       />
 
@@ -126,7 +169,7 @@ function Workspace({ customerId }: { customerId?: string }) {
         </aside>
         <section className={clsx('min-h-0', !customerId && 'hidden lg:block')}>
           {customerId ? (
-            <Thread customerId={customerId} tab={tab} status={status.data} />
+            <Thread customerId={customerId} tab={tab} status={status.data} preferredAccount={accountFilter} />
           ) : (
             <Empty title="Select a customer to start chatting" hint={`Pick someone from the ${tab.label} list on the left.`} />
           )}
@@ -257,7 +300,7 @@ function linesFor(via: ReplyVia, status: InboxStatus | undefined, c: ThreadCusto
   return { lines, def: def?.key ?? '' };
 }
 
-function Thread({ customerId, tab, status }: { customerId: string; tab: ChannelTab; status?: InboxStatus }) {
+function Thread({ customerId, tab, status, preferredAccount }: { customerId: string; tab: ChannelTab; status?: InboxStatus; preferredAccount?: string }) {
   const toast = useToast();
   const qc = useQueryClient();
   const end = useRef<HTMLDivElement>(null);
@@ -276,7 +319,8 @@ function Thread({ customerId, tab, status }: { customerId: string; tab: ChannelT
     setResult(null);
   }, [customerId, tab.reply, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const lineInfo = linesFor(via, status, c);
-  useEffect(() => setAccount(lineInfo.def), [via, lineInfo.def, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const effectiveDefault = preferredAccount && lineInfo.lines.some((l) => l.key === preferredAccount) ? preferredAccount : lineInfo.def;
+  useEffect(() => setAccount(effectiveDefault), [via, effectiveDefault, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
     qc.invalidateQueries({ queryKey: ['inbox', 'unread'] });

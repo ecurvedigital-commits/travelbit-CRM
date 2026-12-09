@@ -20,6 +20,7 @@ import { verifyWhatsApp } from '../integrations/whatsapp';
 import { verifySmtp } from '../integrations/email';
 import { verifyInstagram, verifyMetaApp, verifyPage } from '../integrations/meta';
 import { syncMetaLeads, syncSocialConversations } from '../integrations/metaSync';
+import { syncImapEmails } from '../integrations/emailSync';
 import { retryWebhook } from './webhooks.routes';
 
 const r = Router();
@@ -310,6 +311,12 @@ r.post(
       const detail = `Synced ${chats.messages} Instagram DM messages across ${chats.conversations} conversations.`;
       await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, { chats });
       return res.json({ ok: true, detail, chats });
+    }
+    if (provider === 'smtp' || provider === 'gmail') {
+      const resSync = await syncImapEmails(provider);
+      const detail = `Checked ${resSync.fetched} recent emails: imported ${resSync.imported} new (${resSync.skipped} already in CRM or sent by you).`;
+      await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, resSync);
+      return res.json({ ok: true, detail, ...resSync });
     }
     throw notFound('Sync not supported for this integration');
   }),

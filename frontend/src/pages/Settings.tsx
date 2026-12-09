@@ -978,7 +978,7 @@ function Provider({ p }: { p: any }) {
     },
     onError: toast.error,
   });
-  const canSync = p.provider === 'meta_leads' || p.provider === 'instagram';
+  const canSync = p.provider === 'meta_leads' || p.provider === 'instagram' || p.provider === 'smtp' || p.provider === 'gmail';
   const info = PROVIDER_INFO[p.provider] ?? { title: p.provider, subtitle: '', icon: <KeyRound className="h-5 w-5 text-forest" /> };
   const webhookUrl = info.webhook ? `${window.location.origin}${info.webhook}` : null;
   const isConnected = p.status === 'CONNECTED';

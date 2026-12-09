@@ -8,6 +8,8 @@ import { validate } from '../middleware/validate';
 import { customerScope } from '../services/scope';
 import { markFirstResponse, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppToCustomer, logCallOrNote } from '../services/messaging.service';
 import { getCredentials } from '../integrations/registry';
+import { syncMetaLeads, syncSocialConversations } from '../integrations/metaSync';
+import { syncImapEmails } from '../integrations/emailSync';
 import { getSetting } from '../lib/settings';
 
 const r = Router();
@@ -140,6 +142,10 @@ r.get(
       });
     }
     if (req.query.unread === 'true') and.push({ conversations: { some: { unreadCount: { gt: 0 } } } });
+    const acct = String(req.query.account || '').trim();
+    if (acct && ACCOUNT.safeParse(acct).success) {
+      and.push({ conversations: { some: { account: acct } } });
+    }
 
     const rows = await prisma.customer.findMany({
       where: { AND: and },
@@ -257,6 +263,38 @@ r.get(
   '/templates',
   ah(async (_req, res) => {
     res.json(await prisma.messageTemplate.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } }));
+  }),
+);
+
+r.post(
+  '/sync',
+  validate(z.object({ channel: z.enum(['gmail', 'facebook', 'instagram', 'whatsapp']), account: ACCOUNT.optional() })),
+  ah(async (req, res) => {
+    const { channel, account } = req.body as { channel: 'gmail' | 'facebook' | 'instagram' | 'whatsapp'; account?: 'whatsapp' | 'whatsapp2' | 'smtp' | 'gmail' };
+    if (channel === 'gmail') {
+      const targets: ('smtp' | 'gmail')[] = account === 'smtp' || account === 'gmail' ? [account] : ['smtp', 'gmail'];
+      const results: { account: string; fetched: number; imported: number; skipped: number }[] = [];
+      for (const t of targets) {
+        const c = await getCredentials(t);
+        if (c?.status === 'CONNECTED') results.push(await syncImapEmails(t));
+      }
+      if (!results.length) throw badRequest('No connected email account to sync. Connect Email account 1 or 2 in Settings → Integrations first.');
+      const imported = results.reduce((s, r) => s + r.imported, 0);
+      const fetched = results.reduce((s, r) => s + r.fetched, 0);
+      return res.json({ ok: true, detail: `Synced ${imported} new emails from ${fetched} recent inbox messages.` });
+    }
+    if (channel === 'facebook') {
+      const [leads, chats] = await Promise.all([syncMetaLeads(), syncSocialConversations('messenger')]);
+      return res.json({ ok: true, detail: `Synced ${leads.imported} Lead Ads and ${chats.messages} Messenger messages.` });
+    }
+    if (channel === 'instagram') {
+      const chats = await syncSocialConversations('instagram');
+      return res.json({ ok: true, detail: `Synced ${chats.messages} Instagram DM messages across ${chats.conversations} chats.` });
+    }
+    return res.json({
+      ok: false,
+      detail: 'WhatsApp Cloud API does not expose pre-webhook chat history via REST. All new messages & leads arrive live once your Meta webhook is connected.',
+    });
   }),
 );
 
