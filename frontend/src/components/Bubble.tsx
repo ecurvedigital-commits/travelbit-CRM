@@ -16,7 +16,7 @@ export function Bubble({ m }: { m: any }) {
           <div className="mb-0.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider opacity-70">
             <StickyNote className="h-3 w-3" /> Internal note · not visible to the customer
           </div>
-          <div className="whitespace-pre-wrap break-words">{m.body}</div>
+          <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</div>
           <div className="mt-1 text-right text-[10px] opacity-70">
             {m.sentBy?.name && <span>{m.sentBy.name} · </span>}
             {dateTime(m.createdAt)}
@@ -31,12 +31,12 @@ export function Bubble({ m }: { m: any }) {
     <div className={clsx('flex', out ? 'justify-end' : 'justify-start')}>
       <div
         className={clsx(
-          'max-w-[80%] rounded-2xl px-3 py-2 text-sm shadow-sm',
+          'max-w-[80%] min-w-0 rounded-2xl px-3 py-2 text-sm shadow-sm',
           isCall
-            ? 'border border-orange-200 bg-orange-50 text-ink dark:border-orange-700/50 dark:bg-orange-900/30 dark:text-slate-100'
+            ? 'border border-orange-200 bg-orange-50 text-ink'
             : out
-              ? 'rounded-br-sm bg-[#DCF8C6] text-ink dark:bg-forest dark:text-white'
-              : 'rounded-bl-sm bg-white text-ink dark:bg-navy-700 dark:text-slate-100',
+              ? 'rounded-br-sm bg-[#DCF8C6] text-ink'
+              : 'rounded-bl-sm bg-white text-ink',
         )}
       >
         <div className="mb-0.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider opacity-60">
@@ -44,7 +44,7 @@ export function Bubble({ m }: { m: any }) {
           {LABEL[m.channel] ?? m.channel} {m.meta?.account && ACCOUNT_LABEL[m.meta.account] && `· ${ACCOUNT_LABEL[m.meta.account]}`} {m.templateName && `· ${m.templateName}`}
         </div>
         {m.subject && <div className="font-semibold">{m.subject}</div>}
-        <div className="whitespace-pre-wrap break-words">{m.body}</div>
+        <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</div>
         {m.mediaUrl && /^https:\/\//.test(m.mediaUrl) && (
           <a href={m.mediaUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold underline">
             Open attachment

@@ -142,8 +142,8 @@ function Workspace({ customerId }: { customerId?: string }) {
 
       {status.data && <ChannelNotice tab={tab} on={isOn(tab.status)} canConfigure={can('settings.system')} />}
 
-      <div className="card grid h-[calc(100vh-290px)] min-h-[520px] overflow-hidden lg:grid-cols-[340px_1fr]">
-        <aside className={clsx('flex min-h-0 flex-col border-r border-ink-line', customerId && 'hidden lg:flex')}>
+      <div className="card grid h-[calc(100vh-260px)] min-h-[500px] overflow-hidden lg:grid-cols-[340px_minmax(0,1fr)]">
+        <aside className={clsx('flex min-h-0 min-w-0 flex-col border-r border-ink-line', customerId && 'hidden lg:flex')}>
           <div className="space-y-2 border-b border-ink-line p-3">
             <input className="input" placeholder="Search name, phone or email…" value={q} onChange={(e) => setQ(e.target.value)} />
             <div className="flex items-center justify-between text-xs text-ink-muted">
@@ -167,7 +167,7 @@ function Workspace({ customerId }: { customerId?: string }) {
             )}
           </div>
         </aside>
-        <section className={clsx('min-h-0', !customerId && 'hidden lg:block')}>
+        <section className={clsx('min-h-0 min-w-0 overflow-hidden', !customerId && 'hidden lg:block')}>
           {customerId ? (
             <Thread customerId={customerId} tab={tab} status={status.data} preferredAccount={accountFilter} />
           ) : (
@@ -366,7 +366,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
   const submit = () => text.trim() && !send.isPending && send.mutate();
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 min-w-0 flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b border-ink-line px-4 py-3">
         <Link to={`/inbox?tab=${tab.key}`} className="lg:hidden" aria-label="Back">
           <ArrowLeft className="h-5 w-5" />
