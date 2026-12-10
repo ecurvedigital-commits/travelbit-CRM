@@ -1137,7 +1137,7 @@ function CoexistenceConnect({ line, onDone }: { line: 'whatsapp' | 'whatsapp2'; 
   });
   const ready = !!cfg.data?.appId && !!cfg.data?.configId;
   return (
-    <div className="mb-4 rounded-xl border border-forest/20 bg-mint-soft/50 px-3.5 py-3">
+    <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 text-xs text-ink-body">
           <div className="flex items-center gap-1.5 font-semibold text-ink">
