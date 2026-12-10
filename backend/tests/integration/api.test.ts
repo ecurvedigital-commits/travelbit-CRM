@@ -694,3 +694,15 @@ describe('chat workspace (sidebar channels)', () => {
     expect(res.body.error.message).toMatch(/no email/i);
   });
 });
+
+describe('public legal pages (Meta app settings links)', () => {
+  it('privacy policy, data deletion and terms are public HTML with the company details', async () => {
+    for (const path of ['/privacy-policy', '/data-deletion', '/terms']) {
+      const res = await request(app).get(path);
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toContain('text/html');
+      expect(res.text).toContain('TravelBit');
+    }
+    expect((await request(app).get('/privacy-policy')).text).toContain('WhatsApp');
+  });
+});

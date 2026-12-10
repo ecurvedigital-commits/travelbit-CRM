@@ -33,6 +33,7 @@ import dashboardRoutes from './routes/dashboard.routes';
 import reportRoutes from './routes/reports.routes';
 import settingsRoutes from './routes/settings.routes';
 import miscRoutes from './routes/misc.routes';
+import legalRoutes from './routes/legal.routes';
 
 export function createApp() {
   const app = express();
@@ -87,6 +88,8 @@ export function createApp() {
   const publicCors = cors({ origin: splitList(env.PUBLIC_CORS_ORIGINS), methods: ['GET', 'POST', 'OPTIONS'], allowedHeaders: ['Content-Type', 'X-Api-Key'], maxAge: 86_400 });
   app.use('/api/public', publicCors, express.text({ type: 'text/plain', limit: '64kb' }), publicRoutes);
   app.use('/api/webhooks', webhookLimiter, webhookRoutes);
+  // Public legal pages linked from the Meta app (privacy policy, data deletion, terms).
+  app.use(legalRoutes);
 
   // Staff API
   app.use('/api', cors({ origin: splitList(env.CORS_ORIGINS), credentials: true }));
