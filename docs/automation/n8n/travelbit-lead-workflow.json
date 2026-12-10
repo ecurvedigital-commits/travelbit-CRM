@@ -1,0 +1,62 @@
+{
+  "name": "TravelBit CRM Lead Verifier & Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "travelbit-verify-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "verify-webhook",
+      "name": "Webhook: Verify Lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 260]
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || $input.first().json;\nconst text = `${b.subject || ''}\\n${b.text || ''}`.trim();\nconst email = (b.email || '').toLowerCase();\nconst junk = /(no[-_]?reply|donotreply|mailer-daemon|newsletter|unsubscribe|verification code|\\botp\\b)/i;\nconst travel = /\\b(tour|package|yatra|char\\s*dham|kedarnath|badrinath|kashmir|manali|shimla|uttarakhand|goa|kerala|bali|dubai|thailand|honeymoon|holiday|itinerary|hotel|cab|quote|budget|pax|booking)\\b/i;\n\nif (junk.test(email) || (junk.test(text) && !travel.test(text))) {\n  return [{ json: { valid: false, reason: 'Blocked automated/newsletter message' } }];\n}\nif (b.channel === 'EMAIL' && !travel.test(text)) {\n  return [{ json: { valid: false, reason: 'No travel enquiry keywords' } }];\n}\nreturn [{ json: { valid: travel.test(text) || (b.channel !== 'EMAIL' && (b.text || '').length >= 12), reason: 'Checked by n8n' } }];"
+      },
+      "id": "verify-code",
+      "name": "Classify Travel Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 260]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "verify-respond",
+      "name": "Respond to CRM",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [720, 260]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "travelbit-new-lead",
+        "options": {}
+      },
+      "id": "outbound-webhook",
+      "name": "Webhook: On New CRM Lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 480]
+    }
+  ],
+  "connections": {
+    "Webhook: Verify Lead": {
+      "main": [[{ "node": "Classify Travel Lead", "type": "main", "index": 0 }]]
+    },
+    "Classify Travel Lead": {
+      "main": [[{ "node": "Respond to CRM", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {}
+}
