@@ -600,6 +600,12 @@ describe('chat workspace (sidebar channels)', () => {
     expect((await request(app).get(`/api/inbox/customers/${custId}/thread`).set(auth(T.C2))).status).toBe(404);
   });
 
+  it('starting a chat with an unfilled {{placeholder}} is refused', async () => {
+    const res = await request(app).post('/api/inbox/start').set(auth(T.C1)).send({ customerId: custId, channel: 'WHATSAPP', text: 'Hi, your {{packageName}} quote is ready' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toContain('placeholders');
+  });
+
   it('replying, logging a call and adding a note all land in one thread', async () => {
     const wa = await request(app).post('/api/inbox/start').set(auth(T.C1)).send({ customerId: custId, channel: 'WHATSAPP', text: 'Namaste Priya, thanks for your Kashmir enquiry!' });
     expect(wa.status).toBe(200);

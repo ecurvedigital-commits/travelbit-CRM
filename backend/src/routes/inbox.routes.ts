@@ -266,6 +266,7 @@ r.post(
       .parse(req.body);
 
     const text = parsed.text.trim();
+    if (!noPlaceholders(text)) throw badRequest('Replace the {{placeholders}} in the message before sending');
     const file = req.file;
     if (!text && !file) throw badRequest('Enter a message or attach a file');
 
