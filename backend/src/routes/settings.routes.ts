@@ -256,7 +256,7 @@ r.post(
       .object({
         line: z.enum(['whatsapp', 'whatsapp2']),
         code: z.string().min(10).max(2000),
-        wabaId: z.string().regex(/^\d{5,30}$/),
+        wabaId: z.string().regex(/^\d{5,30}$/).optional(),
         phoneNumberId: z.string().regex(/^\d{5,30}$/).optional(),
       })
       .parse(req.body);

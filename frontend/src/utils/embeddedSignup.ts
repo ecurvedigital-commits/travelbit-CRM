@@ -50,7 +50,8 @@ const fromFacebook = (origin: string) => {
 
 export interface SignupResult {
   code: string;
-  wabaId: string;
+  /** Missing when Meta's message did not arrive; the server then reads it from the token. */
+  wabaId?: string;
   phoneNumberId?: string;
 }
 
@@ -90,8 +91,8 @@ export async function runEmbeddedSignup(appId: string, configId: string): Promis
       if (data?.type !== 'WA_EMBEDDED_SIGNUP') return;
       if (data.event === 'CANCEL') return fail(`Setup was cancelled${data.data?.current_step ? ` (at ${data.data.current_step})` : ''}.`);
       if (data.event === 'ERROR') return fail(data.data?.error_message || 'Meta reported an error during setup.');
-      if (String(data.event).startsWith('FINISH')) {
-        session = { wabaId: data.data?.waba_id, phoneNumberId: data.data?.phone_number_id };
+      if (String(data.event).startsWith('FINISH') || data.data?.waba_id) {
+        session = { wabaId: data.data?.waba_id ?? data.data?.waba_ids?.[0], phoneNumberId: data.data?.phone_number_id };
         tryFinish();
       }
     }
@@ -103,8 +104,13 @@ export async function runEmbeddedSignup(appId: string, configId: string): Promis
         code = response?.authResponse?.code ?? null;
         if (!code) return fail('The Facebook window was closed before setup finished.');
         tryFinish();
-        // the account message can arrive just after the callback
-        timer = setTimeout(() => fail('Meta did not send the WhatsApp account details. Please try again.'), 20_000);
+        // the account message can arrive just after the callback; without it the server reads the account from the token
+        timer = setTimeout(() => {
+          if (settled || !code) return;
+          settled = true;
+          cleanup();
+          resolve({ code });
+        }, 4_000);
       },
       {
         config_id: configId,

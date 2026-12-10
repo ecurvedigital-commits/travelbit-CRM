@@ -45,7 +45,7 @@ interface PhoneRow {
 
 export async function connectCoexistence(
   line: WhatsAppLine,
-  input: { code: string; wabaId: string; phoneNumberId?: string },
+  input: { code: string; wabaId?: string; phoneNumberId?: string },
 ): Promise<{ ok: boolean; detail: string; phoneNumberId?: string; displayNumber?: string; sync: Record<string, string> }> {
   const app = await getCredentials<MetaAppConfig>('meta_app');
   if (!app?.config.appId || !app.config.appSecret) throw new Error('Save the Meta app (App ID and App secret) first');
@@ -55,9 +55,24 @@ export async function connectCoexistence(
   const { access_token: token } = await call<{ access_token: string }>(`/oauth/access_token?${q}`, null);
   if (!token) throw new Error('Meta did not return an access token');
 
+  // The popup's message with the WhatsApp account can go missing; the token itself says which accounts were shared.
+  let wabaId = input.wabaId;
+  if (!wabaId) {
+    const dbg = await call<{ data?: { granular_scopes?: { scope: string; target_ids?: string[] }[] } }>(
+      `/debug_token?${new URLSearchParams({ input_token: token, access_token: `${app.config.appId}|${app.config.appSecret}` })}`,
+      null,
+    );
+    const scopes = dbg.data?.granular_scopes ?? [];
+    wabaId = (scopes.find((g) => g.scope === 'whatsapp_business_management') ?? scopes.find((g) => g.scope === 'whatsapp_business_messaging'))?.target_ids?.[0];
+    if (!wabaId)
+      throw new Error(
+        "Meta did not share a WhatsApp account. In the Facebook window choose your WhatsApp Business account and number; if it never asks, the Embedded Signup configuration's login variation must be 'WhatsApp Embedded Signup'.",
+      );
+  }
+
   // 2. the onboarded number
   const phones = await call<{ data: PhoneRow[] }>(
-    `/${input.wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app,platform_type`,
+    `/${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app,platform_type`,
     token,
   );
   const phone =
@@ -65,13 +80,13 @@ export async function connectCoexistence(
   if (!phone) throw new Error('No WhatsApp Business app number was found in the connected account');
 
   // 3. webhooks for this WABA come to our app
-  await call(`/${input.wabaId}/subscribed_apps`, token, { method: 'POST' });
+  await call(`/${wabaId}/subscribed_apps`, token, { method: 'POST' });
 
   // 4. save + verify the line
   const displayNumber = phone.display_phone_number?.replace(/[^\d+]/g, '') || undefined;
   await saveCredentials(line, {
     phoneNumberId: phone.id,
-    businessAccountId: input.wabaId,
+    businessAccountId: wabaId,
     ...(displayNumber ? { displayNumber } : {}),
     accessToken: token,
     coexistence: 'true',
