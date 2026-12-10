@@ -17,6 +17,8 @@ export interface WaConfig {
   appSecret: string;
   verifyToken: string;
   displayNumber?: string;
+  /** 'true' when the number also stays in the WhatsApp Business app (coexistence). */
+  coexistence?: string;
 }
 
 /** The shared Meta app's System-user token stands in for a line without its own token. */

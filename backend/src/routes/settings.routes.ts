@@ -22,6 +22,7 @@ import { verifyInstagram, verifyMetaApp, verifyPage } from '../integrations/meta
 import { syncFacebook, syncInstagram } from '../integrations/metaSync';
 import { syncImapEmails } from '../integrations/emailSync';
 import { retryWebhook } from './webhooks.routes';
+import { connectCoexistence, embeddedSignupConfig } from '../integrations/coexistence';
 
 const r = Router();
 
@@ -241,6 +242,33 @@ r.post(
 );
 
 // ── Integrations (system) ──
+// WhatsApp Business app + CRM on the same number (coexistence) via Meta's Embedded Signup popup.
+r.get(
+  '/integrations/whatsapp-coexistence/config',
+  requirePermission('settings.system'),
+  ah(async (_req, res) => res.json(await embeddedSignupConfig())),
+);
+r.post(
+  '/integrations/whatsapp-coexistence/connect',
+  requirePermission('settings.system'),
+  ah(async (req, res) => {
+    const body = z
+      .object({
+        line: z.enum(['whatsapp', 'whatsapp2']),
+        code: z.string().min(10).max(2000),
+        wabaId: z.string().regex(/^\d{5,30}$/),
+        phoneNumberId: z.string().regex(/^\d{5,30}$/).optional(),
+      })
+      .parse(req.body);
+    try {
+      const result = await connectCoexistence(body.line, body);
+      await audit(req, 'INTEGRATION_SAVED', 'Integration', body.line, { coexistence: true, ok: result.ok, sync: result.sync });
+      res.json(result);
+    } catch (e) {
+      throw badRequest((e as Error).message);
+    }
+  }),
+);
 r.get(
   '/integrations',
   requirePermission('settings.system'),

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Copy, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, Copy, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Select, Textarea, useToast } from '../components/ui';
 import { FacebookIcon, GmailIcon, InstagramIcon, WhatsAppIcon } from '../components/ChannelIcons';
 import { StatusPill } from '../components/StatusChip';
 import { ago, date, dateTime, humanize, inr, isoDate } from '../utils/format';
+import { runEmbeddedSignup } from '../utils/embeddedSignup';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Tab = 'company' | 'sales' | 'quotation' | 'lookups' | 'users' | 'templates' | 'forms' | 'websites' | 'integrations' | 'campaigns' | 'seasons' | 'audit' | 'webhooks';
@@ -1045,6 +1046,16 @@ function Provider({ p }: { p: any }) {
         )}
       </div>
 
+      {!isConnected && (p.provider === 'whatsapp' || p.provider === 'whatsapp2') && (
+        <CoexistenceConnect
+          line={p.provider}
+          onDone={(r) => {
+            setVerify(r);
+            invalidateAll();
+          }}
+        />
+      )}
+
       {isConnected ? (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 text-xs text-emerald-900">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -1101,6 +1112,49 @@ function Provider({ p }: { p: any }) {
         {p.lastError && p.status !== 'CONNECTED' && <span className="text-danger">Last error: {p.lastError}</span>}
       </div>
     </Card>
+  );
+}
+
+/** "Keep the WhatsApp Business app on the phone" – Meta Embedded Signup (coexistence). */
+function CoexistenceConnect({ line, onDone }: { line: 'whatsapp' | 'whatsapp2'; onDone: (r: { ok: boolean; detail: string }) => void }) {
+  const toast = useToast();
+  const cfg = useQuery<{ appId: string | null; configId: string | null }>({
+    queryKey: ['integrations', 'coexistence-config'],
+    queryFn: () => api.get('/settings/integrations/whatsapp-coexistence/config'),
+  });
+  const connect = useMutation({
+    mutationFn: async () => {
+      const { appId, configId } = cfg.data ?? {};
+      if (!appId || !configId) throw new Error('Add the App ID and the Embedded Signup configuration ID in the Meta app card first');
+      const r = await runEmbeddedSignup(appId, configId);
+      return api.post<{ ok: boolean; detail: string; sync?: Record<string, string> }>('/settings/integrations/whatsapp-coexistence/connect', { line, ...r });
+    },
+    onSuccess: (r) => {
+      onDone(r);
+      if (r.ok) toast.success('WhatsApp connected — it keeps working on the phone too');
+      else toast.info(r.detail);
+    },
+    onError: toast.error,
+  });
+  const ready = !!cfg.data?.appId && !!cfg.data?.configId;
+  return (
+    <div className="mb-4 rounded-xl border border-forest/20 bg-mint-soft/50 px-3.5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 text-xs text-ink-body">
+          <div className="flex items-center gap-1.5 font-semibold text-ink">
+            <Smartphone className="h-4 w-4 text-forest" /> Keep using the WhatsApp Business app on the phone
+          </div>
+          <p className="mt-0.5 text-ink-muted">
+            Connect the number with Facebook: chats show on the phone, WhatsApp Web and in the CRM. The owner approves it on the phone (WhatsApp Business app 2.24.17 or newer).
+          </p>
+          {!ready && !cfg.isLoading && <p className="mt-1 text-amber-700">Add the Embedded Signup configuration ID in the Meta app card to enable this.</p>}
+        </div>
+        <button className="btn-forest btn-sm shrink-0" disabled={!ready || connect.isPending} onClick={() => connect.mutate()}>
+          {connect.isPending ? 'Connecting…' : 'Connect WhatsApp Business app'}
+        </button>
+      </div>
+      <p className="mt-2 text-[11px] text-ink-faint">Or fill the fields below for a number that is used only through the CRM (Cloud API).</p>
+    </div>
   );
 }
 

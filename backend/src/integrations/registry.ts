@@ -27,6 +27,7 @@ export const PROVIDER_FIELDS: Record<Provider, FieldDef[]> = {
     { key: 'appSecret', label: 'App secret', secret: true },
     { key: 'verifyToken', label: 'Webhook verify token (any text you choose)', secret: true },
     { key: 'systemUserToken', label: 'System user access token (never expires)', secret: true },
+    { key: 'embeddedSignupConfigId', label: "Embedded Signup configuration ID (for 'Connect WhatsApp Business app')", optional: true },
   ],
   whatsapp: waFields('number 1'),
   whatsapp2: waFields('number 2'),
@@ -129,6 +130,7 @@ export interface MetaAppConfig {
   appSecret?: string;
   verifyToken?: string;
   systemUserToken?: string;
+  embeddedSignupConfigId?: string;
 }
 
 /** Every App secret configured anywhere: a webhook is genuine if it is signed with any of them. */

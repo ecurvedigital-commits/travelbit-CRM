@@ -59,6 +59,31 @@ Leave the token, secret and verify-token fields blank. The CRM then uses the Met
 
 Incoming chats are filed under the number they came in on. Replies go out from that same number. Staff can switch numbers with the **From** selector in the chat.
 
+### 3a. Keep the number in the WhatsApp Business app too (coexistence)
+
+Use this when the number must keep working on the phone (WhatsApp Business app, WhatsApp Web) and in the CRM.
+Do **not** run `request_code` / `register` for such a number, because registering logs the phone out.
+
+Requirements: the app is a **Tech Provider** (App Dashboard → Use cases → WhatsApp → Customize → *Tech Provider onboarding*:
+business verification + App Review for `whatsapp_business_messaging` and `whatsapp_business_management`), and the
+number is on the **WhatsApp Business app 2.24.17+** (not regular WhatsApp).
+
+1. App Dashboard → Add product **Facebook Login for Business** → Configurations → **Create configuration** →
+   login variation **WhatsApp Embedded Signup** → choose the WhatsApp permissions → copy the **Configuration ID**.
+2. Facebook Login for Business → Settings: add the CRM domain to *Allowed domains for the JavaScript SDK* and
+   App settings → Basic → *App domains* (HTTPS only).
+3. WhatsApp → Configuration → Webhook fields: subscribe **messages, smb_message_echoes, history, smb_app_state_sync, account_update**.
+4. CRM → Settings → Integrations → Meta app: Disconnect, paste the Configuration ID, Save, Verify.
+5. WhatsApp number 1 (or 2) → **Connect WhatsApp Business app** → log in with Facebook, pick the business, choose
+   "Connect your existing WhatsApp Business app", scan the QR code with the phone and choose whether to share chat history.
+6. The CRM swaps the code for a token, subscribes the app to the WABA, saves and verifies the line, and requests the
+   contacts and history sync (Meta allows this only once, within 24 hours of connecting).
+
+What you get: messages typed on the phone appear in the CRM chat (no lead is opened), CRM replies appear on the phone,
+shared history (up to 6 months, no group chats) fills old chats. Meta switches off broadcast lists, disappearing and
+view-once messages on the phone, unlinks existing linked devices once, and does not support WhatsApp for Windows as a linked device.
+If the phone app is unused for ~14 days Meta disconnects the CRM; the line then shows an error and must be reconnected.
+
 ## 4. Facebook Page and Instagram
 
 - **Facebook Page:** enter the Page ID. The Page token is fetched automatically with the System user token.

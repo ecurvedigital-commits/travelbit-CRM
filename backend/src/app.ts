@@ -44,12 +44,17 @@ export function createApp() {
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
-          scriptSrc: ["'self'", "'unsafe-inline'"], // swagger-ui inline bootstrap
+          // connect.facebook.net + facebook.com frames: Meta's Embedded Signup popup (Settings → WhatsApp)
+          scriptSrc: ["'self'", "'unsafe-inline'", 'https://connect.facebook.net'], // swagger-ui inline bootstrap
           styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
           imgSrc: ["'self'", 'data:', 'https:'],
+          frameSrc: ["'self'", 'https://*.facebook.com', 'https://facebook.com'],
+          connectSrc: ["'self'", 'https://*.facebook.com', 'https://connect.facebook.net', 'https://graph.facebook.com'],
         },
       },
+      // The Facebook login popup must be able to message back to this window.
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
       crossOriginResourcePolicy: { policy: 'same-site' },
     }),
   );

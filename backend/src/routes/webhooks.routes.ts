@@ -8,7 +8,7 @@ import { Router, type Request } from 'express';
 import { prisma } from '../lib/prisma';
 import { ah, HttpError, notFound } from '../lib/http';
 import { logger } from '../lib/logger';
-import { metaAppSecrets, metaVerifyTokens } from '../integrations/registry';
+import { getCredentials, metaAppSecrets, metaVerifyTokens, setStatus, WHATSAPP_LINES } from '../integrations/registry';
 import { lineForPhoneNumberId, verifyMetaSignature } from '../integrations/whatsapp';
 import { graphWithPage, senderProfile } from '../integrations/meta';
 import { safeEqual, sha256 } from '../lib/crypto';
@@ -66,11 +66,8 @@ interface WaStatus {
   errors?: { title?: string; message?: string }[];
 }
 
-const processWhatsAppMessage: Processor = async (p) => {
-  const m = p.message as WaMessage;
-  const line = (p.line as string | undefined) ?? null;
-  const phone = normalizePhone(`+${m.from}`);
-  if (!phone) throw new Error(`Unparseable WhatsApp number ${m.from}`);
+/** Text, media link and attachment list of a WhatsApp message (inbound, echo or history). */
+function waContent(m: WaMessage, line: string | null) {
   const text =
     m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? m.image?.caption ?? m.video?.caption ?? m.document?.caption ?? `[${m.type} message]`;
   const waMedia = m.image ?? m.video ?? m.audio ?? m.document;
@@ -79,6 +76,15 @@ const processWhatsAppMessage: Processor = async (p) => {
   const waAttachment = waMediaId
     ? [{ type: m.type === 'document' ? 'file' : m.type, url: waMediaUrl, name: m.document?.filename, mimeType: waMedia?.mime_type }]
     : undefined;
+  return { text, waMediaUrl, waAttachment };
+}
+
+const processWhatsAppMessage: Processor = async (p) => {
+  const m = p.message as WaMessage;
+  const line = (p.line as string | undefined) ?? null;
+  const phone = normalizePhone(`+${m.from}`);
+  if (!phone) throw new Error(`Unparseable WhatsApp number ${m.from}`);
+  const { text, waMediaUrl, waAttachment } = waContent(m, line);
   const { customer, enquiryId } = await handleInboundWhatsApp(phone, p.profileName as string | undefined, text);
   const conv = await getConversation(customer.id, 'WHATSAPP', phone, line);
   await prisma.message.upsert({
@@ -113,6 +119,119 @@ const processWhatsAppStatus: Processor = async (p) => {
       ...(s.status === 'failed' ? { error: s.errors?.[0]?.message || s.errors?.[0]?.title || 'Delivery failed' } : {}),
     },
   });
+};
+
+// ───────────── WhatsApp Business app coexistence ─────────────
+/** A chat partner known only from the Business app: a customer without opening a lead. */
+async function waContactCustomer(phone: string, name?: string) {
+  const found = await prisma.customer.findUnique({ where: { phone } });
+  if (found) {
+    if (found.deletedAt) return prisma.customer.update({ where: { id: found.id }, data: { deletedAt: null } });
+    return found;
+  }
+  return prisma.customer.create({ data: { name: name || 'WhatsApp contact', phone, whatsapp: phone, tags: ['whatsapp'] } });
+}
+
+const tsDate = (ts?: string) => {
+  const n = Number(ts);
+  return Number.isFinite(n) && n > 0 ? new Date(n * 1000) : new Date();
+};
+
+/** A message the business sent from the WhatsApp Business app (or a linked device) on the phone. */
+const processWhatsAppEcho: Processor = async (p) => {
+  const m = p.message as WaMessage & { to?: string };
+  const line = (p.line as string | undefined) ?? null;
+  const phone = m.to ? normalizePhone(`+${m.to}`) : null;
+  if (!phone) return; // recipient known only by username: nothing to attach it to
+  const { text, waMediaUrl, waAttachment } = waContent(m, line);
+  const customer = await waContactCustomer(phone);
+  const conv = await getConversation(customer.id, 'WHATSAPP', phone, line);
+  const createdAt = tsDate(m.timestamp);
+  await prisma.message.upsert({
+    where: { externalId: m.id },
+    create: {
+      conversationId: conv.id,
+      direction: 'OUTBOUND',
+      channel: 'WHATSAPP',
+      body: text,
+      mediaUrl: waMediaUrl,
+      status: 'SENT',
+      externalId: m.id,
+      createdAt,
+      meta: { type: m.type, sentFrom: 'whatsapp_business_app', ...(line ? { account: line } : {}), ...(waAttachment ? { attachments: waAttachment } : {}) } as never,
+    },
+    update: {},
+  });
+  if (createdAt > conv.lastMessageAt) await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: createdAt } });
+  emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: text.slice(0, 80) });
+};
+
+interface WaHistoryThread {
+  id: string;
+  context?: { wa_id?: string };
+  messages?: (WaMessage & { history_context?: { status?: string } })[];
+}
+
+const HISTORY_STATUS: Record<string, 'SENT' | 'DELIVERED' | 'READ' | 'FAILED'> = { SENT: 'SENT', DELIVERED: 'DELIVERED', READ: 'READ', PLAYED: 'READ', ERROR: 'FAILED' };
+
+/** One chat from the up-to-6-months history the owner chose to share. Old chats never open leads. */
+const processWhatsAppHistory: Processor = async (p) => {
+  const t = p.thread as WaHistoryThread;
+  const line = (p.line as string | undefined) ?? null;
+  const waId = t.context?.wa_id ?? t.id;
+  const phone = normalizePhone(`+${waId}`);
+  if (!phone || !t.messages?.length) return;
+  const customer = await waContactCustomer(phone);
+  const conv = await getConversation(customer.id, 'WHATSAPP', phone, line);
+  const rows = t.messages.map((m) => {
+    const inbound = m.from === waId;
+    const { text, waMediaUrl, waAttachment } = waContent(m, line);
+    return {
+      conversationId: conv.id,
+      direction: inbound ? ('INBOUND' as const) : ('OUTBOUND' as const),
+      channel: 'WHATSAPP' as const,
+      body: m.type === 'media_placeholder' ? '[media]' : text,
+      mediaUrl: waMediaUrl,
+      status: inbound ? ('RECEIVED' as const) : (HISTORY_STATUS[String(m.history_context?.status ?? '').toUpperCase()] ?? 'SENT'),
+      externalId: m.id,
+      createdAt: tsDate(m.timestamp),
+      meta: { type: m.type, history: true, ...(line ? { account: line } : {}), ...(waAttachment ? { attachments: waAttachment } : {}) } as never,
+    };
+  });
+  await prisma.message.createMany({ data: rows, skipDuplicates: true });
+  const latest = rows.reduce((d, r) => (r.createdAt > d ? r.createdAt : d), conv.lastMessageAt);
+  if (latest > conv.lastMessageAt) await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: latest } });
+};
+
+interface WaStateSync {
+  type?: string;
+  action?: string;
+  contact?: { full_name?: string; first_name?: string; phone_number?: string };
+}
+
+/** Contact names from the phone's address book: only fills placeholder names, never creates customers. */
+const processWhatsAppContacts: Processor = async (p) => {
+  for (const s of (p.items as WaStateSync[]) ?? []) {
+    if (s.type && s.type !== 'contact') continue;
+    if (s.action && s.action !== 'add') continue;
+    const name = s.contact?.full_name || s.contact?.first_name;
+    const phone = s.contact?.phone_number ? normalizePhone(`+${s.contact.phone_number.replace(/^\+/, '')}`) : null;
+    if (!name || !phone) continue;
+    await prisma.customer.updateMany({ where: { phone, name: { in: ['WhatsApp contact', 'Website visitor'] } }, data: { name } });
+  }
+};
+
+/** Meta disconnected the CRM from a coexistence number (owner removed it, inactivity, re-registered). */
+const processWhatsAppAccountUpdate: Processor = async (p) => {
+  const v = p.value as { event?: string; disconnection_info?: { reason?: string } };
+  if (v.event !== 'PARTNER_REMOVED') return;
+  const wabaId = p.wabaId as string | undefined;
+  for (const line of WHATSAPP_LINES) {
+    const c = await getCredentials<{ businessAccountId?: string }>(line);
+    if (wabaId && c?.config.businessAccountId === wabaId) {
+      await setStatus(line, false, `Disconnected by Meta: ${v.disconnection_info?.reason ?? 'partner removed'}. Reconnect from Settings.`);
+    }
+  }
 };
 
 // ───────────── Messenger & Instagram direct messages ─────────────
@@ -215,7 +334,21 @@ const handshake = ah(async (req, res) => {
 
 type MetaEntry = {
   id?: string;
-  changes?: { field?: string; value?: { messages?: WaMessage[]; statuses?: WaStatus[]; contacts?: { profile?: { name?: string }; wa_id?: string }[]; metadata?: { phone_number_id?: string }; leadgen_id?: string; form_id?: string } }[];
+  changes?: {
+    field?: string;
+    value?: {
+      messages?: WaMessage[];
+      statuses?: WaStatus[];
+      contacts?: { profile?: { name?: string }; wa_id?: string }[];
+      metadata?: { phone_number_id?: string };
+      leadgen_id?: string;
+      form_id?: string;
+      message_echoes?: (WaMessage & { to?: string })[];
+      history?: { metadata?: { chunk_order?: number }; threads?: WaHistoryThread[] }[];
+      state_sync?: WaStateSync[];
+      event?: string;
+    };
+  }[];
   messaging?: SocialEvent[];
 };
 
@@ -240,6 +373,26 @@ const receive = (fallbackProvider: string) =>
           continue;
         }
         const line = await lineForPhoneNumberId(v.metadata?.phone_number_id);
+        if (change.field === 'account_update') {
+          const ev = await record('whatsapp', `account:${entry.id}:${sha256(JSON.stringify(v))}`, 'account', { value: v, wabaId: entry.id }, true);
+          if (ev) await run(ev.id, processWhatsAppAccountUpdate);
+          continue;
+        }
+        for (const m of v.message_echoes ?? []) {
+          const ev = await record('whatsapp', `echo:${m.id}`, 'echo', { message: m, line }, true);
+          if (ev) await run(ev.id, processWhatsAppEcho);
+        }
+        for (const h of v.history ?? []) {
+          for (const thread of h.threads ?? []) {
+            const first = thread.messages?.[0]?.id ?? '';
+            const ev = await record('whatsapp', `history:${thread.id}:${h.metadata?.chunk_order ?? 0}:${first}`.slice(0, 190), 'history', { thread, line }, true);
+            if (ev) await run(ev.id, processWhatsAppHistory);
+          }
+        }
+        if (v.state_sync?.length) {
+          const ev = await record('whatsapp', `contacts:${sha256(JSON.stringify(v.state_sync))}`, 'contacts', { items: v.state_sync }, true);
+          if (ev) await run(ev.id, processWhatsAppContacts);
+        }
         for (const m of v.messages ?? []) {
           const profileName = v.contacts?.find((c) => c.wa_id === m.from)?.profile?.name;
           const ev = await record('whatsapp', `msg:${m.id}`, 'message', { message: m, profileName, line }, true);
@@ -269,7 +422,15 @@ r.get('/meta-leads', handshake);
 r.post('/meta-leads', receive('meta_leads'));
 
 const PROCESSORS: Record<string, (type: string | null) => Processor | null> = {
-  whatsapp: (t) => (t === 'message' ? processWhatsAppMessage : t === 'status' ? processWhatsAppStatus : null),
+  whatsapp: (t) =>
+    ({
+      message: processWhatsAppMessage,
+      status: processWhatsAppStatus,
+      echo: processWhatsAppEcho,
+      history: processWhatsAppHistory,
+      contacts: processWhatsAppContacts,
+      account: processWhatsAppAccountUpdate,
+    })[t ?? ''] ?? null,
   meta_leads: () => processMetaLead,
   messenger: () => processSocialMessage,
   instagram: () => processSocialMessage,

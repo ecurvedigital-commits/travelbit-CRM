@@ -572,6 +572,71 @@ describe('one Meta app: Messenger, Instagram, two WhatsApp numbers', () => {
     const status = await request(app).get('/api/inbox/status').set(auth(T.SUPER_ADMIN));
     expect(status.body.whatsappLines.map((l: { key: string }) => l.key)).toEqual(['whatsapp', 'whatsapp2']);
   });
+
+  it('coexistence: replies typed on the phone app and shared history land in the chat without opening leads', async () => {
+    const enquiriesBefore = await prisma.enquiry.count();
+    await post({
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          id: 'WABA2',
+          changes: [
+            {
+              field: 'smb_message_echoes',
+              value: {
+                messaging_product: 'whatsapp',
+                metadata: { phone_number_id: 'PN2' },
+                message_echoes: [{ from: '918882471930', to: '919800033344', id: 'wamid.ECHO1', timestamp: '1765000000', type: 'text', text: { body: 'Sent from the phone' } }],
+              },
+            },
+            {
+              field: 'history',
+              value: {
+                messaging_product: 'whatsapp',
+                metadata: { phone_number_id: 'PN2' },
+                history: [
+                  {
+                    metadata: { phase: 1, chunk_order: 1, progress: 100 },
+                    threads: [
+                      {
+                        id: '919800055566',
+                        context: { wa_id: '919800055566' },
+                        messages: [
+                          { from: '919800055566', id: 'wamid.H1', timestamp: '1760000000', type: 'text', text: { body: 'Old question' }, history_context: { status: 'READ' } },
+                          { from: '918882471930', id: 'wamid.H2', timestamp: '1760000100', type: 'text', text: { body: 'Old answer' }, history_context: { status: 'DELIVERED' } },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    await waitFor(async () => (await prisma.message.count({ where: { externalId: { in: ['wamid.ECHO1', 'wamid.H1', 'wamid.H2'] } } })) === 3);
+    const echo = await prisma.message.findUniqueOrThrow({ where: { externalId: 'wamid.ECHO1' }, include: { conversation: { include: { customer: true } } } });
+    expect(echo.direction).toBe('OUTBOUND');
+    expect(echo.conversation.account).toBe('whatsapp2');
+    expect(echo.conversation.customer.phone).toBe('+919800033344');
+    const h1 = await prisma.message.findUniqueOrThrow({ where: { externalId: 'wamid.H1' } });
+    const h2 = await prisma.message.findUniqueOrThrow({ where: { externalId: 'wamid.H2' } });
+    expect([h1.direction, h2.direction, h2.status]).toEqual(['INBOUND', 'OUTBOUND', 'DELIVERED']);
+    expect(h1.conversationId).toBe(h2.conversationId);
+    expect(await prisma.enquiry.count()).toBe(enquiriesBefore);
+  });
+
+  it('coexistence: Meta removing the CRM marks that WhatsApp line as disconnected', async () => {
+    const { setStatus, getCredentials } = await import('../../src/integrations/registry');
+    await setStatus('whatsapp2', true);
+    await post({
+      object: 'whatsapp_business_account',
+      entry: [{ id: 'WABA2', changes: [{ field: 'account_update', value: { event: 'PARTNER_REMOVED', disconnection_info: { reason: 'PRIMARY_INACTIVITY' } } }] }],
+    });
+    await waitFor(async () => (await getCredentials('whatsapp2'))?.status === 'ERROR');
+    await setStatus('whatsapp2', false, 'not verified in tests');
+  });
 });
 
 describe('chat workspace (sidebar channels)', () => {

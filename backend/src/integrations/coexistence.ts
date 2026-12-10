@@ -1,0 +1,107 @@
+/**
+ * WhatsApp Business app "coexistence": a number keeps working in the WhatsApp Business app
+ * on the phone (and its linked devices) AND is connected to the CRM through the Cloud API.
+ *
+ * Flow: Settings opens Meta's Embedded Signup popup (featureType whatsapp_business_app_onboarding).
+ * The owner scans / approves on the phone, the popup returns a short-lived `code` and the WABA id,
+ * and connectCoexistence() below:
+ *   1. swaps the code for a business token (server to server),
+ *   2. finds the onboarded phone number in that WABA,
+ *   3. subscribes our app to the WABA's webhooks,
+ *   4. saves the line (WhatsApp number 1 or 2) and verifies it,
+ *   5. asks Meta to sync contacts and up to 6 months of chat history (must be within 24h).
+ * The number is NOT registered: it is already registered by the Business app.
+ */
+import { getCredentials, saveCredentials, setStatus, type MetaAppConfig, type WhatsAppLine } from './registry';
+import { verifyWhatsApp } from './whatsapp';
+import { logger } from '../lib/logger';
+
+const GRAPH = 'https://graph.facebook.com/v24.0';
+
+async function call<T>(path: string, token: string | null, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${GRAPH}${path}`, {
+    ...init,
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    signal: AbortSignal.timeout(20_000),
+  });
+  const body = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; error_user_msg?: string } };
+  if (!res.ok) throw new Error(body?.error?.error_user_msg || body?.error?.message || `Meta API error ${res.status}`);
+  return body;
+}
+
+/** What the Settings page needs to open the popup. */
+export async function embeddedSignupConfig(): Promise<{ appId: string | null; configId: string | null }> {
+  const app = await getCredentials<MetaAppConfig>('meta_app');
+  return { appId: app?.config.appId || null, configId: app?.config.embeddedSignupConfigId || null };
+}
+
+interface PhoneRow {
+  id: string;
+  display_phone_number?: string;
+  verified_name?: string;
+  is_on_biz_app?: boolean;
+  platform_type?: string;
+}
+
+export async function connectCoexistence(
+  line: WhatsAppLine,
+  input: { code: string; wabaId: string; phoneNumberId?: string },
+): Promise<{ ok: boolean; detail: string; phoneNumberId?: string; displayNumber?: string; sync: Record<string, string> }> {
+  const app = await getCredentials<MetaAppConfig>('meta_app');
+  if (!app?.config.appId || !app.config.appSecret) throw new Error('Save the Meta app (App ID and App secret) first');
+
+  // 1. code → business token (the code lives 5 minutes)
+  const q = new URLSearchParams({ client_id: app.config.appId, client_secret: app.config.appSecret, code: input.code });
+  const { access_token: token } = await call<{ access_token: string }>(`/oauth/access_token?${q}`, null);
+  if (!token) throw new Error('Meta did not return an access token');
+
+  // 2. the onboarded number
+  const phones = await call<{ data: PhoneRow[] }>(
+    `/${input.wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app,platform_type`,
+    token,
+  );
+  const phone =
+    phones.data.find((p) => p.id === input.phoneNumberId) ?? phones.data.find((p) => p.is_on_biz_app) ?? (phones.data.length === 1 ? phones.data[0] : undefined);
+  if (!phone) throw new Error('No WhatsApp Business app number was found in the connected account');
+
+  // 3. webhooks for this WABA come to our app
+  await call(`/${input.wabaId}/subscribed_apps`, token, { method: 'POST' });
+
+  // 4. save + verify the line
+  const displayNumber = phone.display_phone_number?.replace(/[^\d+]/g, '') || undefined;
+  await saveCredentials(line, {
+    phoneNumberId: phone.id,
+    businessAccountId: input.wabaId,
+    ...(displayNumber ? { displayNumber } : {}),
+    accessToken: token,
+    coexistence: 'true',
+  });
+  const verified = await verifyWhatsApp(line);
+  await setStatus(line, verified.ok, verified.ok ? undefined : verified.detail);
+
+  // 5. contacts + history (each can be requested only once per onboarding)
+  const sync: Record<string, string> = {};
+  for (const syncType of ['smb_app_state_sync', 'history'] as const) {
+    try {
+      const r = await call<{ request_id?: string }>(`/${phone.id}/smb_app_data`, token, {
+        method: 'POST',
+        body: JSON.stringify({ messaging_product: 'whatsapp', sync_type: syncType }),
+      });
+      sync[syncType] = `requested${r.request_id ? ` (${r.request_id})` : ''}`;
+    } catch (e) {
+      sync[syncType] = `failed: ${(e as Error).message}`;
+      logger.warn({ err: e, line, syncType }, 'coexistence sync request failed');
+    }
+  }
+
+  const coexist = phone.is_on_biz_app ? 'works in the WhatsApp Business app and the CRM' : 'is connected';
+  return {
+    ok: verified.ok,
+    detail: verified.ok
+      ? `${phone.verified_name || 'Number'} ${phone.display_phone_number || ''} ${coexist}. Old chats will appear over the next minutes if the owner chose to share history.`
+      : verified.detail,
+    phoneNumberId: phone.id,
+    displayNumber: phone.display_phone_number,
+    sync,
+  };
+}
