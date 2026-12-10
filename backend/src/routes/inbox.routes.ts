@@ -19,6 +19,8 @@ import { getCredentials } from '../integrations/registry';
 import { syncFacebook, syncInstagram } from '../integrations/metaSync';
 import { syncImapEmails } from '../integrations/emailSync';
 import { getSetting } from '../lib/settings';
+import { exportText, parseWhatsAppExport, partnerFromFilename, phoneLike } from '../services/waImport';
+import { getConversation } from '../services/messaging.service';
 
 const r = Router();
 r.use(requirePermission('inbox.use'));
@@ -391,6 +393,96 @@ r.post(
     await logCallOrNote(customer.id, 'CALL', noteText, req.user!.id);
     await markFirstResponse(customer.id);
     res.json({ ok: true, customerId: customer.id, code });
+  }),
+);
+
+
+// ───────────── Import old WhatsApp chats ("Export chat" .txt / .zip from the phone) ─────────────
+function readExport(file: Express.Multer.File | undefined) {
+  if (!file) throw badRequest('Choose the exported WhatsApp chat file (.txt or .zip)');
+  let text: string;
+  try {
+    text = exportText(file.buffer, file.originalname);
+  } catch (e) {
+    throw badRequest((e as Error).message);
+  }
+  const chat = parseWhatsAppExport(text);
+  if (!chat.messages.length) throw badRequest('No messages found. Use WhatsApp → chat → ⋮ → More → Export chat, and upload that file.');
+  return chat;
+}
+
+/** Step 1: read the file and show who is who, so staff can pick which sender is the business. */
+r.post(
+  '/import-whatsapp/preview',
+  chatUpload.single('file'),
+  ah(async (req, res) => {
+    const chat = readExport(req.file);
+    const partner = partnerFromFilename(req.file!.originalname);
+    const names = chat.senders.map((s) => s.name);
+    const customerSender = names.find((n) => n === partner) ?? names.find(phoneLike) ?? null;
+    const businessSender = names.find((n) => n !== customerSender) ?? null;
+    const phoneGuess = [partner, customerSender].map((x) => (x && phoneLike(x) ? normalizePhone(x) : null)).find(Boolean) ?? null;
+    res.json({
+      total: chat.messages.length,
+      from: chat.from,
+      to: chat.to,
+      senders: chat.senders,
+      guess: { businessSender, customerName: partner && !phoneLike(partner) ? partner : null, phone: phoneGuess },
+      sample: chat.messages.slice(0, 5).map((m) => ({ at: m.at, sender: m.sender, text: m.text.slice(0, 200) })),
+    });
+  }),
+);
+
+/** Step 2: add the messages to the customer's WhatsApp chat. Re-importing the same file adds nothing twice. */
+r.post(
+  '/import-whatsapp',
+  chatUpload.single('file'),
+  ah(async (req, res) => {
+    const body = z
+      .object({
+        phone: z.string().min(6).max(30),
+        customerName: z.string().trim().max(120).optional(),
+        businessSender: z.string().min(1).max(120),
+        line: z.enum(['whatsapp', 'whatsapp2']).optional(),
+      })
+      .parse(req.body);
+    const phone = normalizePhone(body.phone);
+    if (!phone) throw badRequest("Enter the customer's WhatsApp number with country code, e.g. +91 98765 43210");
+    const chat = readExport(req.file);
+    if (!chat.senders.some((s) => s.name === body.businessSender)) throw badRequest('Pick which sender in the file is TravelBit');
+    if (chat.messages.length > 20_000) throw badRequest('This chat is too long to import at once (over 20,000 messages)');
+
+    let customer = await prisma.customer.findUnique({ where: { phone } });
+    if (customer) {
+      const visible = await prisma.customer.count({ where: { id: customer.id, ...customerScope(req) } });
+      if (!visible && !customer.deletedAt) throw badRequest('This number belongs to a customer you cannot access');
+      if (customer.deletedAt) customer = await prisma.customer.update({ where: { id: customer.id }, data: { deletedAt: null } });
+    } else {
+      customer = await prisma.customer.create({ data: { name: body.customerName || 'WhatsApp contact', phone, whatsapp: phone, tags: ['whatsapp-import'] } });
+    }
+    const conv = await getConversation(customer.id, 'WHATSAPP', phone, body.line ?? null);
+
+    const rows = chat.messages.map((m) => {
+      const ours = m.sender === body.businessSender;
+      return {
+        conversationId: conv.id,
+        direction: ours ? ('OUTBOUND' as const) : ('INBOUND' as const),
+        channel: 'WHATSAPP' as const,
+        body: m.text,
+        status: ours ? ('SENT' as const) : ('RECEIVED' as const),
+        externalId: `waimp:${crypto.createHash('sha256').update(`${phone}|${m.at.toISOString()}|${m.sender}|${m.text}`).digest('hex').slice(0, 40)}`,
+        createdAt: m.at,
+        meta: { imported: true, sender: m.sender, importedBy: req.user!.id } as Prisma.InputJsonValue,
+      };
+    });
+    let imported = 0;
+    for (let i = 0; i < rows.length; i += 1000) imported += (await prisma.message.createMany({ data: rows.slice(i, i + 1000), skipDuplicates: true })).count;
+    const last = chat.to && chat.to > conv.lastMessageAt ? chat.to : null;
+    if (last) await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: last } });
+    await prisma.activity.create({
+      data: { type: 'NOTE', title: `Imported ${imported} old WhatsApp messages`, customerId: customer.id, userId: req.user!.id },
+    }).catch(() => undefined);
+    res.json({ ok: true, imported, skipped: rows.length - imported, customerId: customer.id, conversationId: conv.id });
   }),
 );
 

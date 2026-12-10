@@ -8,7 +8,7 @@ import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'r
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Send, StickyNote, UserRound, X } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Send, StickyNote, Upload, UserRound, X } from 'lucide-react';
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Avatar, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Textarea, useToast } from '../components/ui';
@@ -52,6 +52,7 @@ function Workspace({ customerId }: { customerId?: string }) {
   const [unread, setUnread] = useState(false);
   const [accountFilter, setAccountFilter] = useState('');
   const [phoneModal, setPhoneModal] = useState(false);
+  const [importModal, setImportModal] = useState(false);
 
   useEffect(() => setAccountFilter(''), [tab.key]);
 
@@ -111,6 +112,11 @@ function Workspace({ customerId }: { customerId?: string }) {
             {canSyncTab && (
               <button type="button" className="btn-outline btn-sm" disabled={sync.isPending} onClick={() => sync.mutate()}>
                 <RefreshCw className={`h-3.5 w-3.5 ${sync.isPending ? 'animate-spin' : ''}`} /> {sync.isPending ? 'Syncing…' : 'Sync old data'}
+              </button>
+            )}
+            {tab.key === 'whatsapp' && (
+              <button type="button" className="btn-outline btn-sm" onClick={() => setImportModal(true)}>
+                <Upload className="h-3.5 w-3.5" /> Import old chat
               </button>
             )}
             {tab.key === 'phone' && (
@@ -181,6 +187,15 @@ function Workspace({ customerId }: { customerId?: string }) {
           )}
         </section>
       </div>
+      <ImportWhatsAppModal
+        open={importModal}
+        lines={status.data?.whatsappLines ?? []}
+        onClose={() => setImportModal(false)}
+        onDone={(cid) => {
+          setImportModal(false);
+          nav(chatLink(cid, 'whatsapp'));
+        }}
+      />
       <AddPhoneLeadModal
         open={phoneModal}
         onClose={() => setPhoneModal(false)}
@@ -190,6 +205,166 @@ function Workspace({ customerId }: { customerId?: string }) {
         }}
       />
     </div>
+  );
+}
+
+interface ImportPreview {
+  total: number;
+  from: string | null;
+  to: string | null;
+  senders: { name: string; count: number }[];
+  guess: { businessSender: string | null; customerName: string | null; phone: string | null };
+  sample: { at: string; sender: string; text: string }[];
+}
+
+/** Old phone chats into the CRM: WhatsApp → chat → ⋮ → More → Export chat → upload the file here. */
+function ImportWhatsAppModal({
+  open,
+  lines,
+  onClose,
+  onDone,
+}: {
+  open: boolean;
+  lines: { key: string; label: string }[];
+  onClose: () => void;
+  onDone: (customerId: string) => void;
+}) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [business, setBusiness] = useState('');
+  const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
+  const [line, setLine] = useState('');
+  const reset = () => {
+    setFile(null);
+    setPreview(null);
+    setBusiness('');
+    setPhone('');
+    setName('');
+  };
+  const form = () => {
+    const fd = new FormData();
+    if (file) fd.append('file', file);
+    return fd;
+  };
+  const read = useMutation({
+    mutationFn: () => api.post<ImportPreview>('/inbox/import-whatsapp/preview', form()),
+    onSuccess: (p) => {
+      setPreview(p);
+      setBusiness(p.guess.businessSender ?? '');
+      setPhone(p.guess.phone ?? '');
+      setName(p.guess.customerName ?? '');
+    },
+    onError: toast.error,
+  });
+  const save = useMutation({
+    mutationFn: () => {
+      const fd = form();
+      fd.append('phone', phone);
+      fd.append('businessSender', business);
+      if (name.trim()) fd.append('customerName', name.trim());
+      if (line) fd.append('line', line);
+      return api.post<{ imported: number; skipped: number; customerId: string }>('/inbox/import-whatsapp', fd);
+    },
+    onSuccess: (r) => {
+      toast.success(r.imported ? `${r.imported} messages imported${r.skipped ? ` (${r.skipped} were already there)` : ''}` : 'These messages were already imported');
+      qc.invalidateQueries({ queryKey: ['inbox'] });
+      reset();
+      onDone(r.customerId);
+    },
+    onError: toast.error,
+  });
+  const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+
+  return (
+    <Modal
+      open={open}
+      onClose={() => {
+        reset();
+        onClose();
+      }}
+      title="Import old WhatsApp chat"
+      footer={
+        <>
+          <button type="button" className="btn-outline btn-sm" onClick={() => (reset(), onClose())}>
+            Cancel
+          </button>
+          {!preview ? (
+            <button type="button" className="btn-primary btn-sm" disabled={!file || read.isPending} onClick={() => read.mutate()}>
+              {read.isPending ? 'Reading…' : 'Read file'}
+            </button>
+          ) : (
+            <button type="button" className="btn-primary btn-sm" disabled={!business || !phone.trim() || save.isPending} onClick={() => save.mutate()}>
+              {save.isPending ? 'Importing…' : `Import ${preview.total} messages`}
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <Notice tone="info">
+          On the phone: open the chat → <b>⋮ → More → Export chat</b> (iPhone: contact name → <b>Export chat</b>) → choose <b>Without media</b> → save or send the file to
+          yourself, then upload it here. One chat per file. Importing the same file again does not create duplicates.
+        </Notice>
+        <Field label="Exported chat file (.txt or .zip)">
+          <input
+            type="file"
+            accept=".txt,.zip,text/plain,application/zip"
+            className="block w-full text-sm"
+            onChange={(e) => {
+              setFile(e.target.files?.[0] ?? null);
+              setPreview(null);
+            }}
+          />
+        </Field>
+        {preview && (
+          <>
+            <p className="text-xs text-ink-muted">
+              {preview.total} messages · {day(preview.from)} – {day(preview.to)}
+            </p>
+            <Field label="Which sender is TravelBit (your side)?">
+              <select className="input" value={business} onChange={(e) => setBusiness(e.target.value)}>
+                <option value="">Choose…</option>
+                {preview.senders.map((s) => (
+                  <option key={s.name} value={s.name}>
+                    {s.name} ({s.count} messages)
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Customer WhatsApp number">
+                <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98XXXXXXXX" inputMode="tel" />
+              </Field>
+              <Field label="Customer name (if new)">
+                <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Rahul Sharma" />
+              </Field>
+            </div>
+            {lines.length > 1 && (
+              <Field label="Which of our WhatsApp numbers was this chat on?">
+                <select className="input" value={line} onChange={(e) => setLine(e.target.value)}>
+                  <option value="">Not sure</option>
+                  {lines.map((l) => (
+                    <option key={l.key} value={l.key}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <div className="rounded-lg border border-ink-line bg-slate-50 p-2.5 text-xs">
+              {preview.sample.map((m, i) => (
+                <div key={i} className="truncate">
+                  <b className={m.sender === business ? 'text-forest' : ''}>{m.sender}:</b> {m.text}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 

@@ -706,3 +706,31 @@ describe('public legal pages (Meta app settings links)', () => {
     expect((await request(app).get('/privacy-policy')).text).toContain('WhatsApp');
   });
 });
+
+describe('import old WhatsApp chats', () => {
+  const file = Buffer.from(`10/12/26, 3:45 pm - +91 98000 77788: Hi, Goa trip?
+10/12/26, 3:47 pm - TravelBit Holidays: Sure, sending options
+11/12/26, 10:00 am - +91 98000 77788: Thanks`);
+
+  it('previews the senders, then files the messages in the customer chat; importing twice adds nothing', async () => {
+    const pre = await request(app).post('/api/inbox/import-whatsapp/preview').set(auth(T.SUPER_ADMIN)).attach('file', file, 'WhatsApp Chat with +91 98000 77788.txt');
+    expect(pre.status).toBe(200);
+    expect(pre.body.total).toBe(3);
+    expect(pre.body.guess).toMatchObject({ businessSender: 'TravelBit Holidays', phone: '+919800077788' });
+
+    const send = () =>
+      request(app)
+        .post('/api/inbox/import-whatsapp')
+        .set(auth(T.SUPER_ADMIN))
+        .field('phone', '+91 98000 77788')
+        .field('customerName', 'Goa Lead')
+        .field('businessSender', 'TravelBit Holidays')
+        .attach('file', file, 'WhatsApp Chat with +91 98000 77788.txt');
+    const first = await send();
+    expect(first.status).toBe(200);
+    expect(first.body.imported).toBe(3);
+    const msgs = await prisma.message.findMany({ where: { conversationId: first.body.conversationId }, orderBy: { createdAt: 'asc' } });
+    expect(msgs.map((m) => m.direction)).toEqual(['INBOUND', 'OUTBOUND', 'INBOUND']);
+    expect((await send()).body).toMatchObject({ imported: 0, skipped: 3 });
+  });
+});
