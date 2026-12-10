@@ -443,6 +443,10 @@ export async function handleInboundEmail(fromEmail: string, name: string | undef
     orderBy: { createdAt: 'desc' },
   });
   if (open) return { customer, enquiryId: open.id, createdEnquiry: false };
+  if (!created) {
+    const check = await verifyPotentialLead({ channel: 'EMAIL', senderName: name, email: fromEmail, subject, text });
+    if (!check.valid) return null;
+  }
   return createChatEnquiry(customer, created, `${subject}\n\n${text}`.trim(), { source: 'EMAIL', formName: 'Email', via: 'email' });
 }
 
