@@ -140,6 +140,69 @@ const convertSchema = z.object({
   emergencyContactPhone: z.string().max(30).optional().nullable(),
 });
 
+const createBookingSchema = z.object({
+  enquiryId: z.string().optional().nullable(),
+  customerId: z.string().optional().nullable(),
+  title: z.string().min(2).max(200),
+  startDate: z.coerce.date(),
+  endDate: z.coerce.date(),
+  paxCount: z.coerce.number().int().min(1).max(200).default(2),
+  totalAmount: z.coerce.number().min(0),
+  costAmount: z.coerce.number().min(0).default(0),
+  departureCity: z.string().max(80).optional().nullable(),
+  pickupPoint: z.string().max(200).optional().nullable(),
+  pickupTime: z.string().max(40).optional().nullable(),
+  opsUserId: z.string().optional().nullable(),
+  notes: z.string().max(4000).optional().nullable(),
+});
+
+/** Manually create a booking (from an enquiry or customer). */
+r.post(
+  '/',
+  requirePermission('booking.manage'),
+  validate(createBookingSchema),
+  ah(async (req, res) => {
+    const b = req.body as z.infer<typeof createBookingSchema>;
+    if (b.endDate < b.startDate) throw badRequest('End date must be after start date');
+    const enq = b.enquiryId ? await prisma.enquiry.findFirst({ where: { id: b.enquiryId, deletedAt: null } }) : null;
+    if (b.enquiryId && !enq) throw notFound('Enquiry');
+    const customerId = b.customerId || enq?.customerId;
+    if (!customerId) throw badRequest('Select an enquiry or customer');
+
+    const booking = await prisma.$transaction(async (tx) => {
+      const code = await nextBookingCode(tx);
+      const created = await tx.booking.create({
+        data: {
+          code,
+          enquiryId: enq?.id ?? null,
+          customerId,
+          packageId: enq?.packageId ?? null,
+          title: b.title.trim(),
+          startDate: b.startDate,
+          endDate: b.endDate,
+          paxCount: b.paxCount,
+          totalAmount: b.totalAmount,
+          balanceAmount: b.totalAmount,
+          costAmount: b.costAmount,
+          consultantId: enq?.assignedToId ?? req.user!.id,
+          opsUserId: b.opsUserId || null,
+          departureCity: b.departureCity || enq?.departureCity || null,
+          pickupPoint: b.pickupPoint || null,
+          pickupTime: b.pickupTime || null,
+          notes: b.notes || null,
+        },
+      });
+      if (enq && enq.status !== 'BOOKED') {
+        await tx.enquiry.update({ where: { id: enq.id }, data: { status: 'BOOKED' } });
+      }
+      await logActivity({ type: 'BOOKING_CREATED', title: `Booking ${code} created manually`, bookingId: created.id, enquiryId: enq?.id, customerId, userId: req.user!.id }, tx);
+      return created;
+    });
+    await audit(req, 'CREATE', 'Booking', booking.id, { code: booking.code, totalAmount: b.totalAmount });
+    res.status(201).json(serialize(booking));
+  }),
+);
+
 /** Convert an accepted (or sent) quotation into a booking. */
 r.post(
   '/from-quotation/:quotationId',

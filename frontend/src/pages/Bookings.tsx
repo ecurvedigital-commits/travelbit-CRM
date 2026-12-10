@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Download } from 'lucide-react';
+import { Download, Plus } from 'lucide-react';
 import { api, openFile, qs } from '../services/api';
+import { useAuth } from '../contexts/AuthContext';
+import { CreateBookingModal } from '../components/CreateBookingModal';
 import { Card, Empty, ErrorBox, Loading, PageHeader, Pagination, useToast } from '../components/ui';
 import { BookingStatus, PaymentStatus } from '../components/StatusChip';
 import { date, inr } from '../utils/format';
@@ -10,9 +12,11 @@ import { BOOKING_STATUS_COLORS, PAYMENT_STATUS_COLORS } from '../utils/labels';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export default function Bookings() {
+  const { can } = useAuth();
   const toast = useToast();
   const [f, setF] = useState({ q: '', status: '', paymentStatus: '', from: '', to: '', outstanding: '' });
   const [page, setPage] = useState(1);
+  const [addOpen, setAddOpen] = useState(false);
   const query = qs({ ...f, page, pageSize: 25 });
   const { data, isLoading, error } = useQuery<any>({ queryKey: ['bookings', query], queryFn: () => api.get(`/bookings${query}`), placeholderData: (p: any) => p });
   const bookedLeads = useQuery<any>({
@@ -33,9 +37,16 @@ export default function Bookings() {
         title="Bookings"
         subtitle="Confirmed trips, services, vouchers and balances."
         actions={
-          <button className="btn-outline btn-sm" onClick={() => openFile(`/bookings${qs({ ...f, format: 'xlsx' })}`, true).catch(toast.error)}>
-            <Download className="h-4 w-4" /> Excel
-          </button>
+          <div className="flex items-center gap-2">
+            {can('booking.manage') && (
+              <button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
+                <Plus className="h-4 w-4" /> New booking
+              </button>
+            )}
+            <button className="btn-outline btn-sm" onClick={() => openFile(`/bookings${qs({ ...f, format: 'xlsx' })}`, true).catch(toast.error)}>
+              <Download className="h-4 w-4" /> Excel
+            </button>
+          </div>
         }
       />
       <Card bodyClass="p-0">
@@ -171,6 +182,7 @@ export default function Bookings() {
           </>
         )}
       </Card>
+      <CreateBookingModal open={addOpen} onClose={() => setAddOpen(false)} />
     </div>
   );
 }

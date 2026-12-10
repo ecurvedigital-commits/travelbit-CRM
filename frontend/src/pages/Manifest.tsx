@@ -1,16 +1,20 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { FileText } from 'lucide-react';
+import { FileText, Plus } from 'lucide-react';
 import { api, openFile } from '../services/api';
+import { useAuth } from '../contexts/AuthContext';
+import { CreateBookingModal } from '../components/CreateBookingModal';
 import { Card, Empty, ErrorBox, Loading, PageHeader, useToast } from '../components/ui';
 import { BookingStatus } from '../components/StatusChip';
 import { isoDate, telLink } from '../utils/format';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export default function Manifest() {
+  const { can } = useAuth();
   const toast = useToast();
   const [day, setDay] = useState(isoDate(new Date()));
+  const [addOpen, setAddOpen] = useState(false);
   const { data, isLoading, error } = useQuery<any>({ queryKey: ['manifest', day], queryFn: () => api.get(`/bookings/manifest?date=${day}`) });
   const pax = (data?.items ?? []).reduce((s: number, b: any) => s + b.paxCount, 0);
   return (
@@ -20,12 +24,17 @@ export default function Manifest() {
         title="Departure manifest"
         subtitle="Everyone starting a trip on the selected date, with pickup, vehicle and driver."
         actions={
-          <>
+          <div className="flex flex-wrap items-center gap-2">
             <input type="date" className="input w-auto" value={day} onChange={(e) => setDay(e.target.value)} />
+            {can('booking.manage') && (
+              <button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
+                <Plus className="h-4 w-4" /> Add departure
+              </button>
+            )}
             <button className="btn-outline btn-sm" onClick={() => openFile(`/bookings/manifest?date=${day}&format=pdf`).catch(toast.error)}>
               <FileText className="h-4 w-4" /> PDF
             </button>
-          </>
+          </div>
         }
       />
       <ErrorBox error={error} />
@@ -96,6 +105,7 @@ export default function Manifest() {
           </div>
         )}
       </Card>
+      <CreateBookingModal key={day} open={addOpen} onClose={() => setAddOpen(false)} defaultStartDate={day} />
     </div>
   );
 }

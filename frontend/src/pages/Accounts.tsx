@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Receipt } from 'lucide-react';
+import { Download, Plus, Receipt } from 'lucide-react';
 import { api, openFile, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, Empty, ErrorBox, Field, Input, Kpi, Loading, Modal, PageHeader, Pagination, Select, Tabs, useToast } from '../components/ui';
@@ -20,15 +20,110 @@ export default function Accounts() {
     ...(can('payable.manage', 'supplier.read') ? [{ key: 'payables' as Tab, label: 'Supplier payables' }] : []),
   ];
   const [tab, setTab] = useState<Tab>(tabs[0]?.key ?? 'collections');
+  const [payOpen, setPayOpen] = useState(false);
   return (
     <div>
-      <PageHeader eyebrow="Business" title="Accounts" subtitle="Collections, balances, refunds and supplier payments — every change is audited." />
+      <PageHeader
+        eyebrow="Business"
+        title="Accounts"
+        subtitle="Collections, balances, refunds and supplier payments — every change is audited."
+        actions={
+          can('payment.manage') && (
+            <button className="btn-primary btn-sm" onClick={() => setPayOpen(true)}>
+              <Plus className="h-4 w-4" /> Record payment
+            </button>
+          )
+        }
+      />
       <Tabs<Tab> value={tab} onChange={setTab} tabs={tabs} />
       {tab === 'collections' && <Collections />}
       {tab === 'outstanding' && <Outstanding />}
       {tab === 'refunds' && <Refunds />}
       {tab === 'payables' && <Payables />}
+      <RecordPaymentModal open={payOpen} onClose={() => setPayOpen(false)} />
     </div>
+  );
+}
+
+function RecordPaymentModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const bookings = useQuery<any>({ queryKey: ['bookings', 'for-payment'], queryFn: () => api.get('/bookings?pageSize=100'), enabled: open });
+  const [bookingId, setBookingId] = useState('');
+  const [amount, setAmount] = useState('');
+  const [mode, setMode] = useState('UPI');
+  const [reference, setReference] = useState('');
+  const [paidAt, setPaidAt] = useState(localDateTimeInput(new Date()));
+  const [notes, setNotes] = useState('');
+
+  const m = useMutation({
+    mutationFn: () =>
+      api.post('/accounts/payments', {
+        bookingId,
+        amount: Number(amount),
+        mode,
+        reference: reference || undefined,
+        paidAt: new Date(paidAt).toISOString(),
+        notes: notes || undefined,
+      }),
+    onSuccess: () => {
+      toast.success('Payment recorded');
+      qc.invalidateQueries({ queryKey: ['accounts'] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['reports'] });
+      setBookingId('');
+      setAmount('');
+      setReference('');
+      setNotes('');
+      onClose();
+    },
+    onError: toast.error,
+  });
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Record payment"
+      size="sm"
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn-primary" disabled={!bookingId || !(Number(amount) > 0) || m.isPending} onClick={() => m.mutate()}>
+            {m.isPending ? 'Saving…' : 'Save payment'}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label="Booking *">
+          <Select
+            value={bookingId}
+            onChange={(e) => setBookingId(e.target.value)}
+            placeholder="Select booking…"
+            options={(bookings.data?.items ?? []).map((b: any) => [b.id, `${b.code} · ${b.customer?.name} (Bal ${inr(b.balanceAmount)})`] as const)}
+          />
+        </Field>
+        <Field label="Amount (₹) *">
+          <Input type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="e.g. 15000" />
+        </Field>
+        <Field label="Mode">
+          <Select value={mode} onChange={(e) => setMode(e.target.value)} options={PAYMENT_MODES} />
+        </Field>
+        <Field label="Reference / UTR">
+          <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UPI / NEFT / cheque ref" />
+        </Field>
+        <Field label="Paid at">
+          <Input type="datetime-local" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} />
+        </Field>
+        <Field label="Notes">
+          <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 

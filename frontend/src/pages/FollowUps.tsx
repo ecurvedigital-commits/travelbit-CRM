@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, Clock, MessageCircle, Phone, X } from 'lucide-react';
+import { CheckCircle2, Clock, MessageCircle, Phone, Plus, X } from 'lucide-react';
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, salesUsers } from '../hooks/useLookups';
@@ -20,6 +20,7 @@ export default function FollowUps() {
   const [owner, setOwner] = useState('');
   const [done, setDone] = useState<any>(null);
   const [resched, setResched] = useState<any>(null);
+  const [addOpen, setAddOpen] = useState(false);
   const toast = useToast();
   const qc = useQueryClient();
   const query = qs({ tab, assignedToId: owner });
@@ -32,16 +33,23 @@ export default function FollowUps() {
         title="Follow-ups"
         subtitle="Call, WhatsApp or meet — then record the outcome and schedule the next step."
         actions={
-          can('enquiry.read.all') && (
-            <select className="input w-auto rounded-full" value={owner} onChange={(e) => setOwner(e.target.value)}>
-              <option value="">Everyone</option>
-              {salesUsers(lookups).map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            {can('enquiry.read.all') && (
+              <select className="input w-auto rounded-full" value={owner} onChange={(e) => setOwner(e.target.value)}>
+                <option value="">Everyone</option>
+                {salesUsers(lookups).map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {can('followup.manage') && (
+              <button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
+                <Plus className="h-4 w-4" /> Add follow-up
+              </button>
+            )}
+          </div>
         }
       />
       <Tabs<Tab>
@@ -121,6 +129,7 @@ export default function FollowUps() {
       )}
       {done && <Complete f={done} onClose={() => setDone(null)} />}
       {resched && <Reschedule f={resched} onClose={() => setResched(null)} />}
+      <AddFollowUpModal open={addOpen} onClose={() => setAddOpen(false)} />
     </div>
   );
 }
@@ -224,6 +233,99 @@ function Reschedule({ f, onClose }: { f: any; onClose: () => void }) {
             ))}
           </div>
         )}
+      </div>
+    </Modal>
+  );
+}
+
+function AddFollowUpModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [enquiryId, setEnquiryId] = useState('');
+  const [type, setType] = useState<'CALL' | 'WHATSAPP' | 'EMAIL' | 'MEETING'>('CALL');
+  const [dueAt, setDueAt] = useState(() => localDateTimeInput(new Date(Date.now() + 2 * 3600e3)));
+  const [title, setTitle] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const enquiries = useQuery({
+    queryKey: ['enquiries', 'picker'],
+    queryFn: () => api.get<{ items: any[] }>('/enquiries?pageSize=100'),
+    enabled: open,
+  });
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.post('/follow-ups', {
+        enquiryId,
+        type,
+        dueAt: new Date(dueAt).toISOString(),
+        title: title.trim() || undefined,
+        notes: notes.trim() || undefined,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['follow-ups'] });
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      toast.success('Follow-up scheduled');
+      setEnquiryId('');
+      setTitle('');
+      setNotes('');
+      onClose();
+    },
+    onError: toast.error,
+  });
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Add follow-up"
+      footer={
+        <>
+          <button className="btn-outline" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn-primary" disabled={!enquiryId || !dueAt || save.isPending} onClick={() => save.mutate()}>
+            Schedule follow-up
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label="Enquiry">
+          <Select
+            value={enquiryId}
+            onChange={(e) => setEnquiryId(e.target.value)}
+            placeholder="Select enquiry…"
+            options={(enquiries.data?.items || []).map((e: any) => ({
+              value: e.id,
+              label: `${e.code} · ${e.customer?.name || 'Customer'} (${e.destination?.name || e.packageName || 'Trip'})`,
+            }))}
+          />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Channel">
+            <Select
+              value={type}
+              onChange={(e) => setType(e.target.value as any)}
+              options={[
+                ['CALL', 'Call'],
+                ['WHATSAPP', 'WhatsApp'],
+                ['EMAIL', 'Email'],
+                ['MEETING', 'Meeting'],
+              ]}
+            />
+          </Field>
+          <Field label="Due date & time">
+            <Input type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
+          </Field>
+        </div>
+        <Field label="Title">
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Confirm hotel preference & budget" />
+        </Field>
+        <Field label="Notes">
+          <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Context for this follow-up" />
+        </Field>
       </div>
     </Modal>
   );

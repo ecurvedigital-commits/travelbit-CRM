@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { FileText } from 'lucide-react';
+import { FileText, Plus } from 'lucide-react';
 import { api, openFile, qs } from '../services/api';
-import { Card, Empty, ErrorBox, Loading, PageHeader, Tabs, useToast } from '../components/ui';
+import { useAuth } from '../contexts/AuthContext';
+import { Card, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Select, Tabs, useToast } from '../components/ui';
 import { StatusPill } from '../components/StatusChip';
 import { ago, inr } from '../utils/format';
 
@@ -11,8 +12,17 @@ import { ago, inr } from '../utils/format';
 type T = 'all' | 'DRAFT' | 'SENT' | 'VIEWED' | 'ACCEPTED' | 'approval';
 
 export default function Quotations() {
+  const { can } = useAuth();
+  const nav = useNavigate();
   const [tab, setTab] = useState<T>('all');
+  const [addOpen, setAddOpen] = useState(false);
+  const [enquiryId, setEnquiryId] = useState('');
   const toast = useToast();
+  const enquiries = useQuery<{ items: any[] }>({
+    queryKey: ['enquiries', 'picker'],
+    queryFn: () => api.get('/enquiries?pageSize=100'),
+    enabled: addOpen,
+  });
   const query = tab === 'all' ? '' : tab === 'approval' ? qs({ approval: 'PENDING' }) : qs({ status: tab });
   const { data, isLoading, error } = useQuery<any[]>({ queryKey: ['quotations', tab], queryFn: () => api.get(`/quotations${query}`) });
   const showPipelineLeads = tab === 'all' || tab === 'SENT';
@@ -26,7 +36,18 @@ export default function Quotations() {
 
   return (
     <div>
-      <PageHeader eyebrow="Sales" title="Quotations" subtitle="Create quotations from an enquiry. Customer views of the shared link are tracked." />
+      <PageHeader
+        eyebrow="Sales"
+        title="Quotations"
+        subtitle="Create quotations from an enquiry. Customer views of the shared link are tracked."
+        actions={
+          can('quotation.manage') && (
+            <button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
+              <Plus className="h-4 w-4" /> New quotation
+            </button>
+          )
+        }
+      />
       <Tabs<T>
         value={tab}
         onChange={setTab}
@@ -141,6 +162,40 @@ export default function Quotations() {
           </div>
         )}
       </Card>
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title="New quotation"
+        footer={
+          <>
+            <button className="btn-outline" onClick={() => setAddOpen(false)}>
+              Cancel
+            </button>
+            <button
+              className="btn-primary"
+              disabled={!enquiryId}
+              onClick={() => {
+                setAddOpen(false);
+                nav(`/quotations/new?enquiry=${enquiryId}`);
+              }}
+            >
+              Open builder
+            </button>
+          </>
+        }
+      >
+        <Field label="Select enquiry">
+          <Select
+            value={enquiryId}
+            onChange={(e) => setEnquiryId(e.target.value)}
+            placeholder="Choose an enquiry…"
+            options={(enquiries.data?.items || []).map((e: any) => ({
+              value: e.id,
+              label: `${e.code} · ${e.customer?.name || 'Customer'} (${e.destination?.name || e.packageName || 'Trip'})`,
+            }))}
+          />
+        </Field>
+      </Modal>
     </div>
   );
 }
