@@ -429,7 +429,12 @@ r.post(
     if (q.status === 'DRAFT') throw badRequest('Send the quotation before marking it accepted or rejected');
     const updated = await prisma.quotation.update({
       where: { id: q.id },
-      data: { status: req.body.status, acceptedAt: req.body.status === 'ACCEPTED' ? new Date() : null, rejectedAt: req.body.status === 'REJECTED' ? new Date() : null },
+      data: {
+        status: req.body.status,
+        ...(req.body.status === 'ACCEPTED' && !q.sentAt ? { sentAt: new Date() } : {}),
+        acceptedAt: req.body.status === 'ACCEPTED' ? new Date() : null,
+        rejectedAt: req.body.status === 'REJECTED' ? new Date() : null,
+      },
     });
     await logActivity({ type: 'QUOTE_STATUS', title: `Quotation ${q.code} v${q.version} ${req.body.status.toLowerCase()}`, enquiryId: q.enquiryId, userId: req.user!.id });
     if (req.body.status === 'ACCEPTED' && !['ADVANCE_PENDING', 'BOOKED'].includes(q.enquiry.status)) await changeStatus(q.enquiryId, 'ADVANCE_PENDING', req.user!.id);

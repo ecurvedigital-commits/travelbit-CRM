@@ -114,7 +114,9 @@ export async function syncSocialConversations(platform: 'messenger' | 'instagram
 
     const profile = customerPart?.name || customerPart?.username ? { name: customerPart.name || `@${customerPart.username}` } : await senderProfile(channel, senderId);
     const preview = msgs.find((m) => m.message)?.message || `${channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} chat`;
-    const { customer } = await handleInboundSocial(channel, senderId, profile.name, preview);
+    const resSocial = await handleInboundSocial(channel, senderId, profile.name, preview);
+    if (!resSocial) continue;
+    const { customer } = resSocial;
     const conv = await getConversation(customer.id, channel, senderId);
 
     let latestAt = conv.lastMessageAt;

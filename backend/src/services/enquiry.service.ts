@@ -12,6 +12,7 @@ import { logger } from '../lib/logger';
 import { OPEN_STATUSES, pickAssignee } from './assignment.service';
 import type { NormalisedSubmission } from './formMapping';
 import { sendWhatsAppText } from '../integrations/whatsapp';
+import { verifyPotentialLead } from '../integrations/leadVerifier';
 
 export interface Attribution {
   pageUrl?: string;
@@ -328,6 +329,11 @@ export async function createWhatsAppClickStub(sub: NormalisedSubmission, attribu
  * package), else to an open enquiry, else create a new WhatsApp enquiry.
  */
 export async function handleInboundWhatsApp(phoneE164: string, profileName: string | undefined, text: string) {
+  const existingCustomer = await prisma.customer.findFirst({ where: { OR: [{ phone: phoneE164 }, { whatsapp: phoneE164 }], deletedAt: null } });
+  if (!existingCustomer) {
+    const check = await verifyPotentialLead({ channel: 'WHATSAPP', senderName: profileName, phone: phoneE164, text });
+    if (!check.valid) return null;
+  }
   const { customer, created } = await findOrCreateCustomer({ name: profileName || 'WhatsApp contact', phone: phoneE164 });
   const open = await prisma.enquiry.findFirst({
     where: { customerId: customer.id, status: { in: [...OPEN_STATUSES] }, deletedAt: null },
@@ -401,6 +407,8 @@ export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', se
   if (customer?.deletedAt) customer = await prisma.customer.update({ where: { id: customer.id }, data: { deletedAt: null } });
   if (customer && name && /^(Instagram|Facebook) contact$/.test(customer.name)) customer = await prisma.customer.update({ where: { id: customer.id }, data: { name } });
   if (!customer) {
+    const check = await verifyPotentialLead({ channel, senderName: name, text });
+    if (!check.valid) return null;
     customer = await prisma.customer.create({ data: { name: name || `${channel === 'INSTAGRAM' ? 'Instagram' : 'Facebook'} contact`, tags: [channel === 'INSTAGRAM' ? 'instagram' : 'facebook'] } });
     created = true;
   }
@@ -425,6 +433,8 @@ export async function handleInboundEmail(fromEmail: string, name: string | undef
   if (customer?.deletedAt) customer = await prisma.customer.update({ where: { id: customer.id }, data: { deletedAt: null } });
   let created = false;
   if (!customer) {
+    const check = await verifyPotentialLead({ channel: 'EMAIL', senderName: name, email: fromEmail, subject, text });
+    if (!check.valid) return null;
     customer = await prisma.customer.create({ data: { name: name || fromEmail.split('@')[0], email: fromEmail, tags: ['email'] } });
     created = true;
   }

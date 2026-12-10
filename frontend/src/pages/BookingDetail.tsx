@@ -26,7 +26,14 @@ export default function BookingDetail() {
   const [modal, setModal] = useState<null | 'cancel' | 'edit' | 'send' | 'follow'>(null);
   const key = ['booking', id];
   const { data: b, isLoading, error } = useQuery<any>({ queryKey: key, queryFn: () => api.get(`/bookings/${id}`) });
-  const inv = () => qc.invalidateQueries({ queryKey: key });
+  const inv = () => {
+    qc.invalidateQueries({ queryKey: key });
+    qc.invalidateQueries({ queryKey: ['bookings'] });
+    qc.invalidateQueries({ queryKey: ['dashboard'] });
+    qc.invalidateQueries({ queryKey: ['reports'] });
+    qc.invalidateQueries({ queryKey: ['accounts'] });
+    qc.invalidateQueries({ queryKey: ['enquiries'] });
+  };
 
   const status = useMutation({ mutationFn: (s: string) => api.post(`/bookings/${id}/status`, { status: s }), onSuccess: () => (toast.success('Status updated'), inv()), onError: toast.error });
   const vouchers = useMutation({ mutationFn: () => api.post(`/bookings/${id}/vouchers`), onSuccess: () => (toast.success('Vouchers issued'), inv()), onError: toast.error });
@@ -79,7 +86,11 @@ export default function BookingDetail() {
             )}
           </div>
           <div className="grid grid-cols-3 gap-2 text-center">
-            <Money label="Total" v={b.totalAmount} />
+            <Money
+              label="Total"
+              v={b.totalAmount}
+              onEdit={can('booking.manage', 'payment.manage') && !closed ? () => setModal('edit') : undefined}
+            />
             <Money label="Paid" v={Number(b.paidAmount) - Number(b.refundedAmount)} tone="text-success" />
             <Money label="Balance" v={b.balanceAmount} tone={Number(b.balanceAmount) > 0 ? 'text-danger' : ''} />
           </div>
@@ -198,10 +209,17 @@ export default function BookingDetail() {
   );
 }
 
-const Money = ({ label, v, tone = '' }: { label: string; v: unknown; tone?: string }) => (
-  <div className="rounded-xl bg-slate-50 px-3 py-2 dark:bg-navy-700">
-    <div className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">{label}</div>
-    <div className={`font-display text-base font-extrabold sm:text-lg ${tone || 'text-ink dark:text-white'}`}>{inr(Number(v))}</div>
+const Money = ({ label, v, tone = '', onEdit }: { label: string; v: unknown; tone?: string; onEdit?: () => void }) => (
+  <div className="rounded-xl bg-slate-50 px-3 py-2">
+    <div className="flex items-center justify-center gap-1 text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+      <span>{label}</span>
+      {onEdit && (
+        <button type="button" onClick={onEdit} className="rounded p-0.5 text-forest hover:bg-mint-soft" title={`Edit ${label.toLowerCase()}`} aria-label={`Edit ${label.toLowerCase()}`}>
+          <Pencil className="h-2.5 w-2.5" />
+        </button>
+      )}
+    </div>
+    <div className={`font-display text-base font-extrabold sm:text-lg ${tone || 'text-ink'}`}>{inr(Number(v))}</div>
   </div>
 );
 const Row = ({ k, v }: { k: string; v?: string | null }) => (
@@ -749,6 +767,10 @@ function EditBooking({ b, onClose }: { b: any; onClose: () => void }) {
     onSuccess: () => {
       toast.success('Booking updated');
       qc.invalidateQueries({ queryKey: ['booking', b.id] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['reports'] });
+      qc.invalidateQueries({ queryKey: ['accounts'] });
       onClose();
     },
     onError: toast.error,

@@ -194,7 +194,9 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
   const text = bodyText(mail);
   const createdAt = mail.date && !Number.isNaN(mail.date.getTime()) && mail.date <= new Date() ? mail.date : new Date();
 
-  const { customer, createdEnquiry } = await handleInboundEmail(fromAddr, fromName, subject, text);
+  const res = await handleInboundEmail(fromAddr, fromName, subject, text);
+  if (!res) return 'skipped';
+  const { customer, createdEnquiry } = res;
   const conv = await getConversation(customer.id, 'EMAIL', fromAddr, account);
   await prisma.message.create({
     data: {

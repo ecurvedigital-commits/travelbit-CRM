@@ -897,7 +897,7 @@ const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?:
   },
   automation: {
     title: 'FastAPI / n8n Lead Webhook',
-    subtitle: 'Receive potential leads from FastAPI or n8n at POST /api/webhooks/leads (header X-TB-Webhook-Secret), and optionally push every new CRM lead out to an n8n / FastAPI URL.',
+    subtitle: 'Push verified leads into POST /api/webhooks/leads (X-TB-Webhook-Secret), verify incoming email/social messages via Lead Verification URL (expects {"valid": true/false}), and trigger an outbound webhook on new leads.',
     webhook: '/api/webhooks/leads',
     icon: <Webhook className="h-5 w-5 text-forest" />,
   },

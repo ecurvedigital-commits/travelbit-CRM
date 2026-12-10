@@ -60,6 +60,7 @@ export const PROVIDER_FIELDS: Record<Provider, FieldDef[]> = {
   ],
   automation: [
     { key: 'inboundSecret', label: 'Webhook secret (for FastAPI / n8n X-TB-Webhook-Secret)', secret: true },
+    { key: 'verifyUrl', label: 'Lead Verification URL (FastAPI / n8n POST endpoint, optional)', optional: true },
     { key: 'outboundUrl', label: 'Outbound n8n / FastAPI Webhook URL (optional)', optional: true },
   ],
 };

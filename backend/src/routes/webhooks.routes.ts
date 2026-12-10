@@ -85,7 +85,9 @@ const processWhatsAppMessage: Processor = async (p) => {
   const phone = normalizePhone(`+${m.from}`);
   if (!phone) throw new Error(`Unparseable WhatsApp number ${m.from}`);
   const { text, waMediaUrl, waAttachment } = waContent(m, line);
-  const { customer, enquiryId } = await handleInboundWhatsApp(phone, p.profileName as string | undefined, text);
+  const resWa = await handleInboundWhatsApp(phone, p.profileName as string | undefined, text);
+  if (!resWa) return;
+  const { customer, enquiryId } = resWa;
   const conv = await getConversation(customer.id, 'WHATSAPP', phone, line);
   await prisma.message.upsert({
     where: { externalId: m.id },
@@ -280,7 +282,9 @@ const processSocialMessage: Processor = async (p) => {
   const senderId = ev.sender.id;
   const known = await prisma.conversation.findFirst({ where: { channel, externalId: senderId }, select: { id: true } });
   const profile = known ? {} : await senderProfile(channel, senderId);
-  const { customer, enquiryId } = await handleInboundSocial(channel, senderId, profile.name, text);
+  const resSocial = await handleInboundSocial(channel, senderId, profile.name, text);
+  if (!resSocial) return;
+  const { customer, enquiryId } = resSocial;
   const conv = await getConversation(customer.id, channel, senderId);
   await prisma.message.upsert({
     where: { externalId: mid },

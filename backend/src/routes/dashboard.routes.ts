@@ -51,7 +51,13 @@ r.get(
     ] = await Promise.all([
       prisma.enquiry.count({ where: { AND: [eScope, { createdAt: inRange }] } }),
       prisma.enquiry.count({ where: { AND: [eScope, { createdAt: inRange, status: 'BOOKED' }] } }),
-      prisma.quotation.count({ where: { sentAt: inRange, deletedAt: null, enquiry: eScope } }),
+      prisma.quotation.count({
+        where: {
+          deletedAt: null,
+          enquiry: eScope,
+          OR: [{ sentAt: inRange }, { status: { in: ['SENT', 'VIEWED', 'ACCEPTED'] }, updatedAt: inRange }],
+        },
+      }),
       prisma.booking.aggregate({ where: { AND: [bScope, { createdAt: inRange, status: { notIn: ['CANCELLED', 'REFUNDED'] } }] }, _sum: { totalAmount: true }, _count: true }),
       prisma.payment.aggregate({ where: { paidAt: inRange, isVoid: false, booking: bScope }, _sum: { amount: true } }),
       prisma.refund.aggregate({ where: { processedAt: inRange, status: 'PROCESSED', booking: bScope }, _sum: { amount: true } }),

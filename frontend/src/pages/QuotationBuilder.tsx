@@ -189,6 +189,8 @@ function Builder({ q, initial, priceNote }: { q: any | null; initial: Draft; pri
       qc.invalidateQueries({ queryKey: ['enquiry', d.enquiryId] });
       qc.invalidateQueries({ queryKey: ['quotation', r.id] });
       qc.invalidateQueries({ queryKey: ['quotations'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['pipeline'] });
       if (!q) nav(`/quotations/${r.id}`, { replace: true });
     },
     onError: toast.error,
@@ -198,7 +200,12 @@ function Builder({ q, initial, priceNote }: { q: any | null; initial: Draft; pri
     onSuccess: (r, v) => {
       toast.success(v.ok);
       qc.invalidateQueries({ queryKey: ['quotation'] });
+      qc.invalidateQueries({ queryKey: ['quotations'] });
       qc.invalidateQueries({ queryKey: ['enquiry', d.enquiryId] });
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['reports'] });
+      qc.invalidateQueries({ queryKey: ['pipeline'] });
       if (v.path === 'revise') nav(`/quotations/${r.id}`);
     },
     onError: toast.error,
@@ -536,7 +543,12 @@ function SendQuote({ q, onClose }: { q: any; onClose: () => void }) {
     onSuccess: (r) => {
       setRes(r);
       qc.invalidateQueries({ queryKey: ['quotation'] });
+      qc.invalidateQueries({ queryKey: ['quotations'] });
       qc.invalidateQueries({ queryKey: ['enquiry', q.enquiryId] });
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['reports'] });
+      qc.invalidateQueries({ queryKey: ['pipeline'] });
     },
     onError: toast.error,
   });
@@ -545,7 +557,12 @@ function SendQuote({ q, onClose }: { q: any; onClose: () => void }) {
     onSuccess: () => {
       toast.success('Marked as shared');
       qc.invalidateQueries({ queryKey: ['quotation'] });
+      qc.invalidateQueries({ queryKey: ['quotations'] });
       qc.invalidateQueries({ queryKey: ['enquiry', q.enquiryId] });
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['reports'] });
+      qc.invalidateQueries({ queryKey: ['pipeline'] });
       onClose();
     },
     onError: toast.error,
@@ -619,6 +636,7 @@ function SendQuote({ q, onClose }: { q: any; onClose: () => void }) {
 
 function ConvertToBooking({ q, opsList, onClose }: { q: any; opsList: { id: string; name: string }[]; onClose: () => void }) {
   const toast = useToast();
+  const qc = useQueryClient();
   const nav = useNavigate();
   const travellers: any[] = q.enquiry?.customer?.travellers ?? [];
   const cust = useQuery<any>({ queryKey: ['customer', q.enquiry?.customerId], queryFn: () => api.get(`/customers/${q.enquiry.customerId}`), enabled: !!q.enquiry?.customerId });
@@ -637,6 +655,15 @@ function ConvertToBooking({ q, opsList, onClose }: { q: any; opsList: { id: stri
     mutationFn: () => api.post<any>(`/bookings/from-quotation/${q.id}`, { ...v, opsUserId: v.opsUserId || null }),
     onSuccess: (b) => {
       toast.success(`Booking ${b.code} confirmed`);
+      qc.invalidateQueries({ queryKey: ['quotation'] });
+      qc.invalidateQueries({ queryKey: ['quotations'] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['enquiry', q.enquiryId] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['reports'] });
+      qc.invalidateQueries({ queryKey: ['pipeline'] });
+      qc.invalidateQueries({ queryKey: ['accounts'] });
       nav(`/bookings/${b.id}`);
     },
     onError: toast.error,
