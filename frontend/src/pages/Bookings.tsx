@@ -15,6 +15,13 @@ export default function Bookings() {
   const [page, setPage] = useState(1);
   const query = qs({ ...f, page, pageSize: 25 });
   const { data, isLoading, error } = useQuery<any>({ queryKey: ['bookings', query], queryFn: () => api.get(`/bookings${query}`), placeholderData: (p: any) => p });
+  const bookedLeads = useQuery<any>({
+    queryKey: ['enquiries', 'booked-sync'],
+    queryFn: () => api.get('/enquiries?status=BOOKED&pageSize=50'),
+    enabled: !f.status && !f.q,
+  });
+  const bookedEnquiryIds = new Set((data?.items ?? []).map((b: any) => b.enquiryId).filter(Boolean));
+  const pendingBookedLeads = (bookedLeads.data?.items ?? []).filter((e: any) => !bookedEnquiryIds.has(e.id));
   const upd = (k: keyof typeof f, v: string) => {
     setF((s) => ({ ...s, [k]: v }));
     setPage(1);
@@ -62,12 +69,14 @@ export default function Bookings() {
         <ErrorBox error={error} />
         {isLoading ? (
           <Loading />
-        ) : !data?.items.length ? (
+        ) : !data?.items.length && !pendingBookedLeads.length ? (
           <Empty title="No bookings" hint="Bookings are created by converting a sent quotation." />
         ) : (
           <>
-            <div className="overflow-x-auto">
-              <table className="table-base">
+            {!!data?.items.length && (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="table-base">
                 <thead>
                   <tr>
                     <th>Booking</th>
@@ -112,7 +121,53 @@ export default function Bookings() {
                 </tbody>
               </table>
             </div>
-            <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onPage={setPage} />
+                <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onPage={setPage} />
+              </>
+            )}
+            {!!pendingBookedLeads.length && (
+              <div>
+                <div className="border-y border-ink-line bg-slate-50 px-4 py-2 text-xs font-bold uppercase tracking-wider text-forest">
+                  Pipeline leads marked Booked ({pendingBookedLeads.length})
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="table-base">
+                    <thead>
+                      <tr>
+                        <th>Enquiry</th>
+                        <th>Customer</th>
+                        <th>Package / Destination</th>
+                        <th className="text-right">Confirmed / Budget</th>
+                        <th>Owner</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pendingBookedLeads.map((e: any) => (
+                        <tr key={e.id}>
+                          <td className="whitespace-nowrap">
+                            <Link to={`/enquiries/${e.id}`} className="font-semibold text-forest hover:underline">
+                              {e.code}
+                            </Link>
+                          </td>
+                          <td>
+                            {e.customer?.name}
+                            <div className="text-[11px] text-ink-faint">{e.customer?.phone || e.customer?.email}</div>
+                          </td>
+                          <td className="max-w-[260px] truncate">{e.package?.name ?? e.packageInterest ?? e.destination?.name ?? '—'}</td>
+                          <td className="text-right font-semibold">{e.budget ? inr(e.budget) : '—'}</td>
+                          <td className="text-xs">{e.assignedTo?.name ?? 'Unassigned'}</td>
+                          <td className="text-right">
+                            <Link to={`/quotations/new?enquiryId=${e.id}`} className="btn-primary btn-sm">
+                              Create quotation &amp; booking
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </>
         )}
       </Card>

@@ -28,8 +28,9 @@ r.get(
     const [
       newEnquiries,
       bookedFromRange,
-      quotationsSent,
+      quotationsCount,
       bookingsAgg,
+      bookedEnquiriesAgg,
       payAgg,
       refundAgg,
       outstandingAgg,
@@ -59,6 +60,11 @@ r.get(
         },
       }),
       prisma.booking.aggregate({ where: { AND: [bScope, { createdAt: inRange, status: { notIn: ['CANCELLED', 'REFUNDED'] } }] }, _sum: { totalAmount: true }, _count: true }),
+      prisma.enquiry.aggregate({
+        where: { AND: [eScope, { status: 'BOOKED', bookings: { none: {} }, OR: [{ createdAt: inRange }, { updatedAt: inRange }] }] },
+        _sum: { budget: true },
+        _count: true,
+      }),
       prisma.payment.aggregate({ where: { paidAt: inRange, isVoid: false, booking: bScope }, _sum: { amount: true } }),
       prisma.refund.aggregate({ where: { processedAt: inRange, status: 'PROCESSED', booking: bScope }, _sum: { amount: true } }),
       prisma.booking.aggregate({ where: { AND: [bScope, { status: { notIn: ['CANCELLED', 'REFUNDED'] }, balanceAmount: { gt: 0 } }] }, _sum: { balanceAmount: true }, _count: true }),
@@ -132,7 +138,9 @@ r.get(
       catMap.set(k, (catMap.get(k) ?? 0) + num(b.totalAmount));
     }
 
-    const revenue = num(bookingsAgg._sum.totalAmount);
+    const revenue = num(bookingsAgg._sum.totalAmount) + num(bookedEnquiriesAgg._sum.budget);
+    const bookingsConfirmed = bookingsAgg._count + bookedEnquiriesAgg._count;
+    const quotationsSent = Math.max(quotationsCount, reachedQuote);
     const collections = num(payAgg._sum.amount) - num(refundAgg._sum.amount);
     const outstanding = num(outstandingAgg._sum.balanceAmount);
     const sla = responseStats(responseRows, firstResponseSlaMinutes);
@@ -143,7 +151,7 @@ r.get(
         kpis: {
           newEnquiries,
           quotationsSent,
-          bookingsConfirmed: bookingsAgg._count,
+          bookingsConfirmed,
           revenueBooked: revenue,
           revenueBookedLabel: lakhs(revenue),
           collections: round2(collections),

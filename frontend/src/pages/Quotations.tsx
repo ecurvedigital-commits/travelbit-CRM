@@ -15,6 +15,15 @@ export default function Quotations() {
   const toast = useToast();
   const query = tab === 'all' ? '' : tab === 'approval' ? qs({ approval: 'PENDING' }) : qs({ status: tab });
   const { data, isLoading, error } = useQuery<any[]>({ queryKey: ['quotations', tab], queryFn: () => api.get(`/quotations${query}`) });
+  const showPipelineLeads = tab === 'all' || tab === 'SENT';
+  const quoteLeads = useQuery<any>({
+    queryKey: ['enquiries', 'quote-sent-sync'],
+    queryFn: () => api.get('/enquiries?status=QUOTE_SENT&pageSize=50'),
+    enabled: showPipelineLeads,
+  });
+  const quotedEnquiryIds = new Set((data ?? []).map((q) => q.enquiryId).filter(Boolean));
+  const pendingQuoteLeads = (quoteLeads.data?.items ?? []).filter((e: any) => !quotedEnquiryIds.has(e.id));
+
   return (
     <div>
       <PageHeader eyebrow="Sales" title="Quotations" subtitle="Create quotations from an enquiry. Customer views of the shared link are tracked." />
@@ -34,52 +43,101 @@ export default function Quotations() {
         <ErrorBox error={error} />
         {isLoading ? (
           <Loading />
-        ) : !data?.length ? (
+        ) : !data?.length && !pendingQuoteLeads.length ? (
           <Empty title="No quotations" hint="Open an enquiry and click “Quotation” to build one." />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="table-base">
-              <thead>
-                <tr>
-                  <th>Quotation</th>
-                  <th>Customer</th>
-                  <th>Title</th>
-                  <th className="text-right">Total</th>
-                  <th>Status</th>
-                  <th>Approval</th>
-                  <th>By</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((q) => (
-                  <tr key={q.id}>
-                    <td className="whitespace-nowrap">
-                      <Link to={`/quotations/${q.id}`} className="font-semibold text-forest hover:underline dark:text-mint">
-                        {q.code} v{q.version}
-                      </Link>
-                      <div className="text-[11px] text-ink-faint">{ago(q.createdAt)}</div>
-                    </td>
-                    <td>
-                      {q.enquiry?.customer?.name}
-                      <div className="text-[11px] text-ink-faint">{q.enquiry?.code}</div>
-                    </td>
-                    <td className="max-w-[260px] truncate">{q.title}</td>
-                    <td className="text-right font-semibold">{inr(q.grandTotal)}</td>
-                    <td>
-                      <StatusPill status={q.status} />
-                    </td>
-                    <td>{q.approvalStatus !== 'NOT_REQUIRED' && <StatusPill status={q.approvalStatus} />}</td>
-                    <td className="text-xs">{q.createdBy?.name}</td>
-                    <td>
-                      <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/quotations/${q.id}/pdf`).catch(toast.error)} aria-label="PDF">
-                        <FileText className="h-4 w-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="space-y-4">
+            {!!data?.length && (
+              <div className="overflow-x-auto">
+                <table className="table-base">
+                  <thead>
+                    <tr>
+                      <th>Quotation</th>
+                      <th>Customer</th>
+                      <th>Title</th>
+                      <th className="text-right">Total</th>
+                      <th>Status</th>
+                      <th>Approval</th>
+                      <th>By</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.map((q) => (
+                      <tr key={q.id}>
+                        <td className="whitespace-nowrap">
+                          <Link to={`/quotations/${q.id}`} className="font-semibold text-forest hover:underline">
+                            {q.code} v{q.version}
+                          </Link>
+                          <div className="text-[11px] text-ink-faint">{ago(q.createdAt)}</div>
+                        </td>
+                        <td>
+                          {q.enquiry?.customer?.name}
+                          <div className="text-[11px] text-ink-faint">{q.enquiry?.code}</div>
+                        </td>
+                        <td className="max-w-[260px] truncate">{q.title}</td>
+                        <td className="text-right font-semibold">{inr(q.grandTotal)}</td>
+                        <td>
+                          <StatusPill status={q.status} />
+                        </td>
+                        <td>{q.approvalStatus !== 'NOT_REQUIRED' && <StatusPill status={q.approvalStatus} />}</td>
+                        <td className="text-xs">{q.createdBy?.name}</td>
+                        <td>
+                          <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/quotations/${q.id}/pdf`).catch(toast.error)} aria-label="PDF">
+                            <FileText className="h-4 w-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {!!pendingQuoteLeads.length && (
+              <div>
+                <div className="border-y border-ink-line bg-slate-50 px-4 py-2 text-xs font-bold uppercase tracking-wider text-forest">
+                  Pipeline leads marked Quote Sent ({pendingQuoteLeads.length})
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="table-base">
+                    <thead>
+                      <tr>
+                        <th>Enquiry</th>
+                        <th>Customer</th>
+                        <th>Package / Destination</th>
+                        <th className="text-right">Budget</th>
+                        <th>Owner</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pendingQuoteLeads.map((e: any) => (
+                        <tr key={e.id}>
+                          <td className="whitespace-nowrap">
+                            <Link to={`/enquiries/${e.id}`} className="font-semibold text-forest hover:underline">
+                              {e.code}
+                            </Link>
+                            <div className="text-[11px] text-ink-faint">{ago(e.createdAt)}</div>
+                          </td>
+                          <td>
+                            {e.customer?.name}
+                            <div className="text-[11px] text-ink-faint">{e.customer?.phone || e.customer?.email}</div>
+                          </td>
+                          <td className="max-w-[260px] truncate">{e.package?.name ?? e.packageInterest ?? e.destination?.name ?? '—'}</td>
+                          <td className="text-right font-semibold">{e.budget ? inr(e.budget) : '—'}</td>
+                          <td className="text-xs">{e.assignedTo?.name ?? 'Unassigned'}</td>
+                          <td className="text-right">
+                            <Link to={`/quotations/new?enquiryId=${e.id}`} className="btn-primary btn-sm">
+                              Build quotation
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Card>
