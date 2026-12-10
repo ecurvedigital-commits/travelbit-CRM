@@ -334,7 +334,7 @@ function ConnectedChannels({ collapsed }: { collapsed: boolean }) {
     if (integrations) {
       const on = (p: string) => integrations.some((i) => i.provider === p && i.status === 'CONNECTED');
       if (provider === 'smtp') return on('smtp') || on('gmail');
-      if (provider === 'whatsapp') return on('whatsapp') || on('whatsapp2');
+      if (provider === 'whatsapp') return on('whatsapp') || on('whatsapp2') || on('whatsapp3');
       if (provider === 'instagram') return on('instagram') && on('meta_leads');
       return on(provider);
     }

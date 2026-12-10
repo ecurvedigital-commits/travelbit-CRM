@@ -254,7 +254,7 @@ r.post(
   ah(async (req, res) => {
     const body = z
       .object({
-        line: z.enum(['whatsapp', 'whatsapp2']),
+        line: z.enum(['whatsapp', 'whatsapp2', 'whatsapp3']),
         code: z.string().min(10).max(2000),
         wabaId: z.string().regex(/^\d{5,30}$/).optional(),
         phoneNumberId: z.string().regex(/^\d{5,30}$/).optional(),
@@ -298,6 +298,7 @@ r.post(
       meta_app: verifyMetaApp,
       whatsapp: () => verifyWhatsApp('whatsapp'),
       whatsapp2: () => verifyWhatsApp('whatsapp2'),
+      whatsapp3: () => verifyWhatsApp('whatsapp3'),
       meta_leads: verifyPage,
       instagram: verifyInstagram,
       smtp: () => verifySmtp('smtp'),

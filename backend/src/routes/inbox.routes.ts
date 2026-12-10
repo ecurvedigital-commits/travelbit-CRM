@@ -30,14 +30,14 @@ const noPlaceholders = (t: string) => !/\{\{\s*\w+\s*\}\}/.test(t);
 const MESSAGE = z.string().trim().min(1).max(4000).refine(noPlaceholders, 'Replace the {{placeholders}} in the message before sending');
 
 /** WhatsApp number / email account to send from (optional: defaults to the chat's own line). */
-const ACCOUNT = z.enum(['whatsapp', 'whatsapp2', 'smtp', 'gmail']);
+const ACCOUNT = z.enum(['whatsapp', 'whatsapp2', 'whatsapp3', 'smtp', 'gmail']);
 
 /** Which channels are connected, and the WhatsApp numbers / email accounts staff can send from. */
 r.get(
   '/status',
   ah(async (_req, res) => {
-    const [wa1, wa2, smtp, gmail, page, ig] = await Promise.all(
-      (['whatsapp', 'whatsapp2', 'smtp', 'gmail', 'meta_leads', 'instagram'] as const).map((p) => getCredentials<Record<string, string>>(p)),
+    const [wa1, wa2, wa3, smtp, gmail, page, ig] = await Promise.all(
+      (['whatsapp', 'whatsapp2', 'whatsapp3', 'smtp', 'gmail', 'meta_leads', 'instagram'] as const).map((p) => getCredentials<Record<string, string>>(p)),
     );
     const company = await getSetting('company');
     const on = (c: typeof wa1) => c?.status === 'CONNECTED';
@@ -45,13 +45,14 @@ r.get(
     const whatsappLines = [
       { key: 'whatsapp', label: wa1?.config.displayNumber || 'WhatsApp number 1', status: st(wa1) },
       { key: 'whatsapp2', label: wa2?.config.displayNumber || 'WhatsApp number 2', status: st(wa2) },
-    ].filter((_, i) => i === 0 || !!wa2); // number 2 only once it has been set up
+      { key: 'whatsapp3', label: wa3?.config.displayNumber || 'WhatsApp number 3', status: st(wa3) },
+    ].filter((_, i) => i === 0 || !![wa1, wa2, wa3][i]); // numbers 2 and 3 only once they have been set up
     const emailAccounts = [
       { key: 'smtp', label: smtp?.config.user || 'Email account 1', status: st(smtp) },
       { key: 'gmail', label: gmail?.config.user || 'Email account 2', status: st(gmail) },
     ].filter((_, i) => i === 0 || !!gmail);
     res.json({
-      whatsapp: { status: on(wa1) || on(wa2) ? 'CONNECTED' : st(wa1), number: wa1?.config.displayNumber || company.whatsapp },
+      whatsapp: { status: on(wa1) || on(wa2) || on(wa3) ? 'CONNECTED' : st(wa1), number: wa1?.config.displayNumber || company.whatsapp },
       whatsappLines,
       email: { status: on(smtp) || on(gmail) ? 'CONNECTED' : smtp?.status ?? gmail?.status ?? 'NOT_CONNECTED', address: company.email },
       emailAccounts,
@@ -337,7 +338,7 @@ r.post(
   '/sync',
   validate(z.object({ channel: z.enum(['gmail', 'facebook', 'instagram', 'whatsapp']), account: ACCOUNT.optional() })),
   ah(async (req, res) => {
-    const { channel, account } = req.body as { channel: 'gmail' | 'facebook' | 'instagram' | 'whatsapp'; account?: 'whatsapp' | 'whatsapp2' | 'smtp' | 'gmail' };
+    const { channel, account } = req.body as { channel: 'gmail' | 'facebook' | 'instagram' | 'whatsapp'; account?: 'whatsapp' | 'whatsapp2' | 'whatsapp3' | 'smtp' | 'gmail' };
     if (channel === 'gmail') {
       const targets: ('smtp' | 'gmail')[] = account === 'smtp' || account === 'gmail' ? [account] : ['smtp', 'gmail'];
       const results: Awaited<ReturnType<typeof syncImapEmails>>[] = [];
@@ -443,7 +444,7 @@ r.post(
         phone: z.string().min(6).max(30),
         customerName: z.string().trim().max(120).optional(),
         businessSender: z.string().min(1).max(120),
-        line: z.enum(['whatsapp', 'whatsapp2']).optional(),
+        line: z.enum(['whatsapp', 'whatsapp2', 'whatsapp3']).optional(),
       })
       .parse(req.body);
     const phone = normalizePhone(body.phone);

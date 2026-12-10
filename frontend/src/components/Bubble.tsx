@@ -4,7 +4,7 @@ import { StatusPill } from './StatusChip';
 import { dateTime } from '../utils/format';
 
 const LABEL: Record<string, string> = { WHATSAPP: 'WhatsApp', EMAIL: 'Email', MESSENGER: 'Messenger', INSTAGRAM: 'Instagram', CALL: 'Call log', SMS: 'SMS', NOTE: 'Internal note' };
-const ACCOUNT_LABEL: Record<string, string> = { whatsapp: 'no. 1', whatsapp2: 'no. 2', smtp: 'account 1', gmail: 'account 2' };
+const ACCOUNT_LABEL: Record<string, string> = { whatsapp: 'no. 1', whatsapp2: 'no. 2', whatsapp3: 'no. 3', smtp: 'account 1', gmail: 'account 2' };
 
 interface AttachmentItem {
   type?: string;
