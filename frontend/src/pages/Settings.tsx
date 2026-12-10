@@ -1102,7 +1102,6 @@ function Provider({ p }: { p: any }) {
       {verify && (
         <div className="animate-pop-in mt-3">
           <Notice tone={verify.ok ? 'success' : 'warn'}>
-            {verify.ok ? <CheckCircle2 className="mr-1 inline h-4 w-4" /> : <XCircle className="mr-1 inline h-4 w-4" />}
             {verify.detail}
           </Notice>
         </div>
