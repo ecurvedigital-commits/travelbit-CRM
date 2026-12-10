@@ -338,7 +338,7 @@ r.post(
     const { channel, account } = req.body as { channel: 'gmail' | 'facebook' | 'instagram' | 'whatsapp'; account?: 'whatsapp' | 'whatsapp2' | 'smtp' | 'gmail' };
     if (channel === 'gmail') {
       const targets: ('smtp' | 'gmail')[] = account === 'smtp' || account === 'gmail' ? [account] : ['smtp', 'gmail'];
-      const results: { account: string; fetched: number; imported: number; skipped: number }[] = [];
+      const results: Awaited<ReturnType<typeof syncImapEmails>>[] = [];
       for (const t of targets) {
         const c = await getCredentials(t);
         if (c?.status === 'CONNECTED') results.push(await syncImapEmails(t));
@@ -346,7 +346,8 @@ r.post(
       if (!results.length) throw badRequest('No connected email account to sync. Connect Email account 1 or 2 in Settings → Integrations first.');
       const imported = results.reduce((s, r) => s + r.imported, 0);
       const fetched = results.reduce((s, r) => s + r.fetched, 0);
-      return res.json({ ok: true, detail: `Synced ${imported} new emails from ${fetched} recent inbox messages.` });
+      const leads = results.reduce((s, r) => s + r.newLeads, 0);
+      return res.json({ ok: true, detail: fetched ? `Synced ${imported} emails (${leads} new leads) from ${fetched} new inbox messages.` : 'No new emails since the last sync.' });
     }
     if (channel === 'facebook') return res.json(await syncFacebook());
     if (channel === 'instagram') return res.json(await syncInstagram());

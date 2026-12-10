@@ -1,8 +1,18 @@
+/**
+ * Email inbox sync over IMAP for the two email accounts (smtp = account 1, gmail = account 2).
+ *
+ * - Runs every few minutes from the job scheduler and on "Sync" in Settings / Inbox.
+ * - Incremental: remembers the last IMAP UID per account, so each mail is read once.
+ * - Only real people become leads. Newsletters, OTPs, bank alerts, no-reply senders,
+ *   bounces, staff and suppliers are skipped.
+ */
 import { ImapFlow } from 'imapflow';
+import { simpleParser, type ParsedMail } from 'mailparser';
 import { prisma } from '../lib/prisma';
+import { logger } from '../lib/logger';
 import { getCredentials } from './registry';
 import { getConversation } from '../services/messaging.service';
-import { nextEnquiryCode } from '../lib/codes';
+import { handleInboundEmail } from '../services/enquiry.service';
 
 interface SmtpConfig {
   host: string;
@@ -11,6 +21,10 @@ interface SmtpConfig {
   pass: string;
   from: string;
 }
+
+type Account = 'smtp' | 'gmail';
+const FIRST_RUN = 30;
+const PER_RUN = 100;
 
 function deriveImapHost(smtpHost: string): string {
   const h = smtpHost.trim().toLowerCase();
@@ -21,32 +35,91 @@ function deriveImapHost(smtpHost: string): string {
   return smtpHost.trim();
 }
 
-function extractTextFromSource(raw: Buffer | undefined): string {
-  if (!raw) return '';
-  const str = raw.toString('utf8');
-  const sepIdx = str.search(/\r?\n\r?\n/);
-  let body = sepIdx >= 0 ? str.slice(sepIdx).trim() : str;
-  // If multipart, grab the first text/plain section if present
-  const plainMatch = body.match(/Content-Type:\s*text\/plain[^\r\n]*[\r\n]+(?:Content-Transfer-Encoding:[^\r\n]*[\r\n]+)?[\r\n]+([\s\S]*?)(?:\r?\n--[^\r\n]+|$)/i);
-  if (plainMatch?.[1]) body = plainMatch[1];
-  return body
-    .replace(/=\r?\n/g, '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 1500);
+const AUTOMATED_SENDER =
+  /^(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|security|digest|newsletter|news|updates?|info-noreply|marketing|promotions?|offers?|billing|invoice|statements?|support-noreply|accounts?-noreply)([+._-].*)?@/i;
+const AUTOMATED_DOMAIN =
+  /@([a-z0-9-]+\.)*(facebookmail\.com|instagram\.com|linkedin\.com|google\.com|accounts\.google\.com|youtube\.com|amazonses\.com|sendgrid\.net|mailchimp\.com|mcsv\.net|hubspot(email)?\.(com|net)|zoho(mail)?\.com|razorpay\.com|paytm\.com|phonepe\.com|hostinger\.com|github\.com|supabase\.(io|com)|meta\.com|quora\.com|twitter\.com|x\.com)$/i;
+
+/** Why a mail is not a customer enquiry, or null when it looks like a real person writing. */
+export function skipReason(mail: Pick<ParsedMail, 'headers' | 'subject'>, from: string): string | null {
+  const h = mail.headers;
+  if (h.has('list') || h.has('list-unsubscribe') || h.has('list-id')) return 'mailing list';
+  const precedence = String(h.get('precedence') ?? '').toLowerCase();
+  if (['bulk', 'list', 'junk', 'auto_reply'].includes(precedence)) return 'bulk';
+  const auto = String(h.get('auto-submitted') ?? '').toLowerCase();
+  if (auto && auto !== 'no') return 'auto-submitted';
+  if (h.has('x-autoreply') || h.has('x-autorespond')) return 'auto-reply';
+  if (AUTOMATED_SENDER.test(from)) return 'automated sender';
+  if (AUTOMATED_DOMAIN.test(from)) return 'automated domain';
+  const subject = mail.subject ?? '';
+  if (/\*{3}\s*spam|\b(otp|one[- ]time password|verification code|password reset|delivery status notification|undeliverable|out of office|automatic reply)\b/i.test(subject))
+    return 'automated subject';
+  return null;
 }
 
-/** Pulls recent emails (up to 30) from INBOX over IMAP into CRM Inbox & Enquiries. */
-export async function syncImapEmails(account: 'smtp' | 'gmail'): Promise<{ account: string; fetched: number; imported: number; skipped: number }> {
+function bodyText(mail: ParsedMail): string {
+  let text = mail.text ?? '';
+  if (!text && typeof mail.html === 'string') text = mail.html.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ');
+  // Drop the quoted history of a reply ("On ... wrote:" and "> " lines).
+  const cut = text.search(/\n\s*On .{5,200}wrote:\s*\n|\n-{2,}\s*Original Message\s*-{2,}|\n_{5,}\s*\nFrom:/i);
+  if (cut > 0) text = text.slice(0, cut);
+  return text
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('>'))
+    .join('\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, 3000);
+}
+
+const cursorKey = (account: Account) => `emailSync:${account}`;
+
+async function readCursor(account: Account): Promise<{ uidValidity: string; lastUid: number } | null> {
+  const row = await prisma.setting.findUnique({ where: { key: cursorKey(account) } });
+  const v = row?.value as { uidValidity?: string; lastUid?: number } | undefined;
+  return v?.uidValidity && typeof v.lastUid === 'number' ? { uidValidity: v.uidValidity, lastUid: v.lastUid } : null;
+}
+
+async function writeCursor(account: Account, uidValidity: string, lastUid: number) {
+  const value = { uidValidity, lastUid };
+  await prisma.setting.upsert({ where: { key: cursorKey(account) }, create: { key: cursorKey(account), value }, update: { value } });
+}
+
+/** Addresses that must never turn into leads: the mailboxes themselves, staff and suppliers. */
+async function internalAddresses(): Promise<Set<string>> {
+  const [users, suppliers] = await Promise.all([
+    prisma.user.findMany({ select: { email: true } }),
+    prisma.supplier.findMany({ where: { email: { not: null } }, select: { email: true } }),
+  ]);
+  const set = new Set<string>();
+  for (const r of [...users, ...suppliers]) if (r.email) set.add(r.email.toLowerCase());
+  for (const acc of ['smtp', 'gmail'] as const) {
+    const c = await getCredentials<SmtpConfig>(acc);
+    if (c?.config?.user) set.add(c.config.user.toLowerCase());
+    const from = c?.config?.from?.match(/[^<\s]+@[^>\s]+/)?.[0];
+    if (from) set.add(from.toLowerCase());
+  }
+  return set;
+}
+
+export interface EmailSyncResult {
+  account: Account;
+  fetched: number;
+  imported: number;
+  newLeads: number;
+  skipped: number;
+}
+
+/** Pulls new mail from INBOX into the CRM Inbox, opening leads only for real enquiries. */
+export async function syncImapEmails(account: Account): Promise<EmailSyncResult> {
   const creds = await getCredentials<SmtpConfig>(account);
   if (!creds?.config?.host || !creds.config.user || !creds.config.pass) {
     throw new Error(`${account === 'gmail' ? 'Email account 2' : 'Email account 1'} is not configured`);
   }
 
-  const host = deriveImapHost(creds.config.host);
   const client = new ImapFlow({
-    host,
+    host: deriveImapHost(creds.config.host),
     port: 993,
     secure: true,
     auth: { user: creds.config.user, pass: creds.config.pass },
@@ -54,85 +127,103 @@ export async function syncImapEmails(account: 'smtp' | 'gmail'): Promise<{ accou
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,
   });
+  client.on('error', (err) => logger.warn({ err, account }, 'imap connection error'));
 
-  let fetched = 0;
-  let imported = 0;
-  let skipped = 0;
+  const res: EmailSyncResult = { account, fetched: 0, imported: 0, newLeads: 0, skipped: 0 };
+  const internal = await internalAddresses();
 
   await client.connect();
   try {
     const lock = await client.getMailboxLock('INBOX');
     try {
-      const total = client.mailbox && typeof client.mailbox === 'object' ? client.mailbox.exists : 0;
-      if (!total) return { account, fetched: 0, imported: 0, skipped: 0 };
+      const box = client.mailbox && typeof client.mailbox === 'object' ? client.mailbox : null;
+      if (!box || !box.exists) return res;
+      const uidValidity = String(box.uidValidity);
+      const cursor = await readCursor(account);
 
-      const startSeq = Math.max(1, total - 29);
-      const ownEmail = creds.config.user.toLowerCase();
-
-      for await (const msg of client.fetch(`${startSeq}:*`, { envelope: true, source: true, uid: true })) {
-        fetched++;
-        const env = msg.envelope;
-        const fromAddr = env?.from?.[0]?.address?.trim().toLowerCase();
-        if (!fromAddr || fromAddr === ownEmail) {
-          skipped++;
-          continue;
-        }
-
-        const extId = (env?.messageId && env.messageId.trim()) || `imap:${account}:${msg.uid}`;
-        const exists = await prisma.message.findUnique({ where: { externalId: extId }, select: { id: true } });
-        if (exists) {
-          skipped++;
-          continue;
-        }
-
-        const fromName = env?.from?.[0]?.name?.trim() || fromAddr.split('@')[0];
-        const subject = env?.subject?.trim() || '(No subject)';
-        const createdAt = env?.date ? new Date(env.date) : new Date();
-        const snippet = extractTextFromSource(msg.source);
-        const body = snippet ? `${subject}\n\n${snippet}` : subject;
-
-        let customer = await prisma.customer.findFirst({ where: { email: { equals: fromAddr, mode: 'insensitive' } } });
-        if (!customer) {
-          customer = await prisma.customer.create({
-            data: { name: fromName, email: fromAddr },
-          });
-          const code = await nextEnquiryCode();
-          await prisma.enquiry.create({
-            data: {
-              code,
-              customerId: customer.id,
-              source: 'EMAIL',
-              status: 'NEW',
-              packageInterest: subject.slice(0, 120),
-              rawPayload: { subject, from: fromAddr, syncedFrom: account } as never,
-            },
-          });
-        }
-
-        const conv = await getConversation(customer.id, 'EMAIL', fromAddr, account);
-        await prisma.message.create({
-          data: {
-            conversationId: conv.id,
-            direction: 'INBOUND',
-            channel: 'EMAIL',
-            body,
-            status: 'RECEIVED',
-            externalId: extId,
-            createdAt,
-            meta: { subject, from: fromAddr, account, synced: true },
-          },
-        });
-        if (createdAt > conv.lastMessageAt) {
-          await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: createdAt } });
-        }
-        imported++;
+      let range: string;
+      let useUid = true;
+      if (cursor && cursor.uidValidity === uidValidity) {
+        if (box.uidNext && box.uidNext <= cursor.lastUid + 1) return res;
+        range = `${cursor.lastUid + 1}:*`;
+      } else {
+        range = `${Math.max(1, box.exists - FIRST_RUN + 1)}:*`;
+        useUid = false;
       }
+
+      let lastUid = cursor?.uidValidity === uidValidity ? cursor.lastUid : 0;
+      for await (const msg of client.fetch(range, { uid: true, source: true, envelope: true }, { uid: useUid })) {
+        if (cursor && msg.uid <= cursor.lastUid) continue; // "N:*" always returns the newest mail
+        if (res.fetched >= PER_RUN) break;
+        res.fetched++;
+        lastUid = Math.max(lastUid, msg.uid);
+        try {
+          const outcome = await importMessage(account, msg.uid, msg.source, internal);
+          if (outcome === 'skipped') res.skipped++;
+          else {
+            res.imported++;
+            if (outcome === 'lead') res.newLeads++;
+          }
+        } catch (err) {
+          res.skipped++;
+          logger.warn({ err, account, uid: msg.uid }, 'email import failed');
+        }
+      }
+      if (lastUid) await writeCursor(account, uidValidity, lastUid);
     } finally {
       lock.release();
     }
   } finally {
     await client.logout().catch(() => undefined);
   }
+  return res;
+}
 
-  return { account, fetched, imported, skipped };
+async function importMessage(account: Account, uid: number, source: Buffer | undefined, internal: Set<string>): Promise<'skipped' | 'message' | 'lead'> {
+  if (!source) return 'skipped';
+  const mail = await simpleParser(source);
+  const fromAddr = mail.from?.value?.[0]?.address?.trim().toLowerCase();
+  if (!fromAddr || internal.has(fromAddr)) return 'skipped';
+  if (skipReason(mail, fromAddr)) return 'skipped';
+
+  const extId = mail.messageId?.trim() || `imap:${account}:${uid}`;
+  if (await prisma.message.findUnique({ where: { externalId: extId }, select: { id: true } })) return 'skipped';
+
+  const fromName = mail.from?.value?.[0]?.name?.trim() || undefined;
+  const subject = mail.subject?.trim() || '(No subject)';
+  const text = bodyText(mail);
+  const createdAt = mail.date && !Number.isNaN(mail.date.getTime()) && mail.date <= new Date() ? mail.date : new Date();
+
+  const { customer, createdEnquiry } = await handleInboundEmail(fromAddr, fromName, subject, text);
+  const conv = await getConversation(customer.id, 'EMAIL', fromAddr, account);
+  await prisma.message.create({
+    data: {
+      conversationId: conv.id,
+      direction: 'INBOUND',
+      channel: 'EMAIL',
+      body: text ? `${subject}\n\n${text}` : subject,
+      status: 'RECEIVED',
+      externalId: extId,
+      createdAt,
+      meta: { subject, from: fromAddr, account, synced: true, attachments: mail.attachments.map((a) => a.filename ?? 'attachment') },
+    },
+  });
+  if (createdAt > conv.lastMessageAt) {
+    await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: createdAt } });
+  }
+  return createdEnquiry ? 'lead' : 'message';
+}
+
+/** Scheduler entry point: sync every connected email account; never throws. */
+export async function pollEmailInboxes() {
+  for (const account of ['smtp', 'gmail'] as const) {
+    const creds = await getCredentials<SmtpConfig>(account).catch(() => null);
+    if (creds?.status !== 'CONNECTED' || !creds.config?.host || !creds.config.user || !creds.config.pass) continue;
+    try {
+      const r = await syncImapEmails(account);
+      if (r.imported) logger.info(r, 'email inbox synced');
+    } catch (err) {
+      logger.warn({ err, account }, 'email inbox poll failed');
+    }
+  }
 }

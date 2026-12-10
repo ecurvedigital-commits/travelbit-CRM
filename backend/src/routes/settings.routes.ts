@@ -307,8 +307,10 @@ r.post(
     }
     if (provider === 'smtp' || provider === 'gmail') {
       const resSync = await syncImapEmails(provider);
-      const detail = `Checked ${resSync.fetched} recent emails: imported ${resSync.imported} new (${resSync.skipped} already in CRM or sent by you).`;
-      await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, resSync);
+      const detail = resSync.fetched
+        ? `Checked ${resSync.fetched} new emails: ${resSync.imported} added to the Inbox, ${resSync.newLeads} new leads, ${resSync.skipped} skipped (newsletters, alerts, no-reply, staff or already in CRM).`
+        : 'No new emails since the last sync.';
+      await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, { ...resSync });
       return res.json({ ok: true, detail, ...resSync });
     }
     throw notFound('Sync not supported for this integration');

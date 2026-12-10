@@ -375,6 +375,30 @@ export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', se
   return createChatEnquiry(customer, created, text, { source: channel === 'INSTAGRAM' ? 'INSTAGRAM' : 'FACEBOOK', formName: channel === 'INSTAGRAM' ? 'Instagram DM' : 'Messenger chat', via });
 }
 
+/**
+ * An email that reached one of the connected mailboxes. The sender is matched on email
+ * (live customers only); a lead is opened only when they have no open enquiry, and goes
+ * through the same assignment and notifications as every other channel.
+ */
+export async function handleInboundEmail(fromEmail: string, name: string | undefined, subject: string, text: string) {
+  const byEmail = { email: { equals: fromEmail, mode: 'insensitive' as const } };
+  let customer =
+    (await prisma.customer.findFirst({ where: { ...byEmail, deletedAt: null }, orderBy: { createdAt: 'asc' } })) ??
+    (await prisma.customer.findFirst({ where: byEmail, orderBy: { createdAt: 'asc' } }));
+  if (customer?.deletedAt) customer = await prisma.customer.update({ where: { id: customer.id }, data: { deletedAt: null } });
+  let created = false;
+  if (!customer) {
+    customer = await prisma.customer.create({ data: { name: name || fromEmail.split('@')[0], email: fromEmail, tags: ['email'] } });
+    created = true;
+  }
+  const open = await prisma.enquiry.findFirst({
+    where: { customerId: customer.id, status: { in: [...OPEN_STATUSES] }, deletedAt: null },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (open) return { customer, enquiryId: open.id, createdEnquiry: false };
+  return createChatEnquiry(customer, created, `${subject}\n\n${text}`.trim(), { source: 'EMAIL', formName: 'Email', via: 'email' });
+}
+
 const TERMINAL: EnquiryStatus[] = ['LOST', 'NOT_INTERESTED', 'INVALID'];
 
 export async function changeStatus(

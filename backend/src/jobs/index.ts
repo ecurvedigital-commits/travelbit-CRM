@@ -11,6 +11,7 @@ import { normalizePhone } from '../lib/phone';
 import { sendWhatsAppText } from '../integrations/whatsapp';
 import { requestReview } from '../services/review.service';
 import { retryFailedWebhooks } from '../routes/webhooks.routes';
+import { pollEmailInboxes } from '../integrations/emailSync';
 
 const timers: NodeJS.Timeout[] = [];
 const running = new Set<string>();
@@ -87,6 +88,7 @@ export function startJobs() {
   every('slaBreaches', 5 * 60_000, slaBreaches);
   every('completeTrips', 60 * 60_000, completeTrips);
   every('retryWebhooks', 5 * 60_000, retryFailedWebhooks);
+  every('pollEmailInboxes', 5 * 60_000, pollEmailInboxes);
   logger.info('background jobs started');
 }
 
