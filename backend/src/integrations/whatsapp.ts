@@ -78,6 +78,10 @@ export async function verifyWhatsApp(line: WhatsAppLine = 'whatsapp'): Promise<{
       `/${cfg.phoneNumberId}?fields=display_phone_number,verified_name,status,platform_type,is_on_biz_app`,
     );
     const label = `${info.verified_name || 'Business'} · ${info.display_phone_number || ''}`.trim();
+    // Meta's free test number (+1 555…) reports no Cloud API platform or status, yet sends and receives.
+    if (/^\+?1[\s-]?555/.test(info.display_phone_number || '') && !info.is_on_biz_app) {
+      return { ok: true, detail: `${label} · Meta test number: it can message only the numbers added under WhatsApp → API Setup → To` };
+    }
     // Readable is not the same as usable: the number must be registered on the Cloud API.
     if (info.platform_type && info.platform_type !== 'CLOUD_API') {
       return {
