@@ -870,11 +870,6 @@ const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?:
     subtitle: 'A second WhatsApp number (same or another WhatsApp Business Account). Replies go out from the number the customer wrote to.',
     icon: <WhatsAppIcon className="h-5 w-5" />,
   },
-  whatsapp3: {
-    title: 'WhatsApp number 3',
-    subtitle: 'A third WhatsApp number (same or another WhatsApp Business Account). Replies go out from the number the customer wrote to.',
-    icon: <WhatsAppIcon className="h-5 w-5" />,
-  },
   meta_leads: {
     title: 'Facebook Page (Messenger + Lead Ads)',
     subtitle: 'Page messages appear in Chat → Facebook and Lead Ad forms (Facebook and Instagram) become enquiries. The Page token is fetched automatically with the System user token.',
@@ -905,7 +900,7 @@ const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?:
 
 const PROVIDER_GROUPS: { title: string; hint: string; keys: string[] }[] = [
   { title: 'Meta app', hint: 'Set this up first: the channels below use its secret, verify token and System user token.', keys: ['meta_app'] },
-  { title: 'WhatsApp', hint: 'Up to three WhatsApp numbers. Incoming chats are filed under the number they came in on.', keys: ['whatsapp', 'whatsapp2', 'whatsapp3'] },
+  { title: 'WhatsApp', hint: 'Up to two WhatsApp numbers. Incoming chats are filed under the number they came in on.', keys: ['whatsapp', 'whatsapp2'] },
   { title: 'Facebook & Instagram', hint: 'Messenger and Instagram DMs in the chat, plus Lead Ad forms as enquiries.', keys: ['meta_leads', 'instagram'] },
   { title: 'Email', hint: 'Two sending accounts. Staff pick the “From” account in the chat.', keys: ['smtp', 'gmail'] },
   { title: 'Automation (FastAPI & n8n)', hint: 'Two-way webhook sync for external FastAPI services and n8n workflows.', keys: ['automation'] },
@@ -1058,7 +1053,7 @@ function Provider({ p }: { p: any }) {
         )}
       </div>
 
-      {!isConnected && (p.provider === 'whatsapp' || p.provider === 'whatsapp2' || p.provider === 'whatsapp3') && (
+      {!isConnected && (p.provider === 'whatsapp' || p.provider === 'whatsapp2') && (
         <CoexistenceConnect
           line={p.provider}
           onDone={(r) => {
@@ -1127,7 +1122,7 @@ function Provider({ p }: { p: any }) {
 }
 
 /** "Keep the WhatsApp Business app on the phone" – Meta Embedded Signup (coexistence). */
-function CoexistenceConnect({ line, onDone }: { line: 'whatsapp' | 'whatsapp2' | 'whatsapp3'; onDone: (r: { ok: boolean; detail: string }) => void }) {
+function CoexistenceConnect({ line, onDone }: { line: 'whatsapp' | 'whatsapp2'; onDone: (r: { ok: boolean; detail: string }) => void }) {
   const toast = useToast();
   const cfg = useQuery<{ appId: string | null; configId: string | null }>({
     queryKey: ['integrations', 'coexistence-config'],

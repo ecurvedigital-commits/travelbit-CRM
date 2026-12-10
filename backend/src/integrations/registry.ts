@@ -2,7 +2,7 @@ import { prisma } from '../lib/prisma';
 import { decrypt, encrypt } from '../lib/crypto';
 import { env } from '../config/env';
 
-export type Provider = 'meta_app' | 'whatsapp' | 'whatsapp2' | 'whatsapp3' | 'meta_leads' | 'instagram' | 'smtp' | 'gmail' | 'automation';
+export type Provider = 'meta_app' | 'whatsapp' | 'whatsapp2' | 'meta_leads' | 'instagram' | 'smtp' | 'gmail' | 'automation';
 
 type FieldDef = { key: string; label: string; secret?: boolean; optional?: boolean };
 
@@ -31,7 +31,6 @@ export const PROVIDER_FIELDS: Record<Provider, FieldDef[]> = {
   ],
   whatsapp: waFields('number 1'),
   whatsapp2: waFields('number 2'),
-  whatsapp3: waFields('number 3'),
   meta_leads: [
     { key: 'pageId', label: 'Facebook Page ID' },
     { key: 'pageAccessToken', label: 'Page access token (blank = fetched with the System user token)', secret: true, optional: true },
@@ -65,7 +64,7 @@ export const PROVIDER_FIELDS: Record<Provider, FieldDef[]> = {
   ],
 };
 
-export const WHATSAPP_LINES = ['whatsapp', 'whatsapp2', 'whatsapp3'] as const;
+export const WHATSAPP_LINES = ['whatsapp', 'whatsapp2'] as const;
 export type WhatsAppLine = (typeof WHATSAPP_LINES)[number];
 export const EMAIL_ACCOUNTS = ['smtp', 'gmail'] as const;
 export type EmailAccount = (typeof EMAIL_ACCOUNTS)[number];
@@ -142,12 +141,12 @@ export interface MetaAppConfig {
 
 /** Every App secret configured anywhere: a webhook is genuine if it is signed with any of them. */
 export async function metaAppSecrets(): Promise<string[]> {
-  const rows = await Promise.all((['meta_app', 'whatsapp', 'whatsapp2', 'whatsapp3', 'meta_leads'] as Provider[]).map((p) => getCredentials<{ appSecret?: string }>(p)));
+  const rows = await Promise.all((['meta_app', 'whatsapp', 'whatsapp2', 'meta_leads'] as Provider[]).map((p) => getCredentials<{ appSecret?: string }>(p)));
   return [...new Set(rows.map((r) => r?.config.appSecret).filter((s): s is string => !!s))];
 }
 
 /** Every webhook verify token configured anywhere (plus the legacy env one). */
 export async function metaVerifyTokens(): Promise<string[]> {
-  const rows = await Promise.all((['meta_app', 'whatsapp', 'whatsapp2', 'whatsapp3', 'meta_leads'] as Provider[]).map((p) => getCredentials<{ verifyToken?: string }>(p)));
+  const rows = await Promise.all((['meta_app', 'whatsapp', 'whatsapp2', 'meta_leads'] as Provider[]).map((p) => getCredentials<{ verifyToken?: string }>(p)));
   return [...new Set([...rows.map((r) => r?.config.verifyToken), env.WHATSAPP_VERIFY_TOKEN].filter((s): s is string => !!s))];
 }
