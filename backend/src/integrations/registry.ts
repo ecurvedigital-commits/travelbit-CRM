@@ -2,7 +2,7 @@ import { prisma } from '../lib/prisma';
 import { decrypt, encrypt } from '../lib/crypto';
 import { env } from '../config/env';
 
-export type Provider = 'meta_app' | 'whatsapp' | 'whatsapp2' | 'meta_leads' | 'instagram' | 'smtp' | 'gmail';
+export type Provider = 'meta_app' | 'whatsapp' | 'whatsapp2' | 'meta_leads' | 'instagram' | 'smtp' | 'gmail' | 'automation';
 
 type FieldDef = { key: string; label: string; secret?: boolean; optional?: boolean };
 
@@ -56,6 +56,10 @@ export const PROVIDER_FIELDS: Record<Provider, FieldDef[]> = {
     { key: 'user', label: 'Email address (e.g. travelbitholidays@gmail.com)' },
     { key: 'pass', label: 'App password', secret: true },
     { key: 'from', label: 'From address (e.g. TravelBit Holidays <travelbitholidays@gmail.com>)' },
+  ],
+  automation: [
+    { key: 'inboundSecret', label: 'Webhook secret (for FastAPI / n8n X-TB-Webhook-Secret)', secret: true },
+    { key: 'outboundUrl', label: 'Outbound n8n / FastAPI Webhook URL (optional)', optional: true },
   ],
 };
 

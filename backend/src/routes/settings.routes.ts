@@ -15,7 +15,7 @@ import { sha256 } from '../lib/crypto';
 import { serialize } from '../lib/money';
 import { ROLE_LABELS, ROLE_PERMISSIONS, PERMISSIONS } from '../config/permissions';
 import { BUILTIN_FORMS } from '../services/formMapping';
-import { PROVIDERS, PROVIDER_FIELDS, publicView, saveCredentials, setStatus, type Provider } from '../integrations/registry';
+import { PROVIDERS, PROVIDER_FIELDS, getCredentials, publicView, saveCredentials, setStatus, type Provider } from '../integrations/registry';
 import { verifyWhatsApp } from '../integrations/whatsapp';
 import { verifySmtp } from '../integrations/email';
 import { verifyInstagram, verifyMetaApp, verifyPage } from '../integrations/meta';
@@ -302,6 +302,18 @@ r.post(
       instagram: verifyInstagram,
       smtp: () => verifySmtp('smtp'),
       gmail: () => verifySmtp('gmail'),
+      automation: async () => {
+        const c = await getCredentials<{ inboundSecret?: string; outboundUrl?: string }>('automation');
+        if (!c?.config.inboundSecret) return { ok: false, detail: 'Enter a webhook secret first' };
+        if (c.config.outboundUrl) {
+          try {
+            new URL(c.config.outboundUrl);
+          } catch {
+            return { ok: false, detail: 'Outbound URL must be a valid http(s):// URL' };
+          }
+        }
+        return { ok: true, detail: `FastAPI / n8n webhook ready${c.config.outboundUrl ? ' (outbound URL configured)' : ''}` };
+      },
     };
     const result = await verifiers[provider]();
     await setStatus(provider, result.ok, result.ok ? undefined : result.detail);

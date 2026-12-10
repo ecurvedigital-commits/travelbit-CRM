@@ -5,6 +5,8 @@ import { normalizePhone } from '../lib/phone';
 import { getSetting } from '../lib/settings';
 import { logActivity, notify } from '../lib/audit';
 import { emitToStaff } from '../lib/socket';
+import { getCredentials } from '../integrations/registry';
+import { hmacSha256Hex } from '../lib/crypto';
 import { badRequest } from '../lib/http';
 import { logger } from '../lib/logger';
 import { OPEN_STATUSES, pickAssignee } from './assignment.service';
@@ -116,12 +118,47 @@ async function onNewEnquiry(enquiryId: string) {
     id: e.id,
     code: e.code,
     customerName: e.customer?.name,
+    phone: e.customer?.phone,
+    email: e.customer?.email,
     destination: e.destination?.name,
     packageInterest: e.packageInterest,
+    travelDateText: e.travelDateText,
     source: e.source,
     formName: e.formName,
     createdAt: e.createdAt,
   });
+
+  // Fire optional FastAPI / n8n outbound webhook (non-blocking).
+  getCredentials<{ inboundSecret?: string; outboundUrl?: string }>('automation')
+    .then((c) => {
+      const url = c?.config.outboundUrl?.trim();
+      if (!url || c?.status !== 'CONNECTED') return;
+      const payload = JSON.stringify({
+        event: 'lead.created',
+        enquiry: {
+          id: e.id,
+          code: e.code,
+          customerName: e.customer?.name,
+          phone: e.customer?.phone,
+          email: e.customer?.email,
+          destination: e.destination?.name,
+          packageInterest: e.packageInterest,
+          travelDateText: e.travelDateText,
+          paxCount: e.paxCount,
+          source: e.source,
+          formName: e.formName,
+          createdAt: e.createdAt,
+        },
+      });
+      const sig = c.config.inboundSecret ? hmacSha256Hex(c.config.inboundSecret, payload) : '';
+      return fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(sig ? { 'X-TB-Signature': `sha256=${sig}` } : {}) },
+        body: payload,
+        signal: AbortSignal.timeout(10_000),
+      });
+    })
+    .catch((err) => logger.debug({ err: (err as Error).message }, 'outbound automation webhook failed'));
   if (e.assignedTo) {
     await notify(e.assignedTo.id, {
       type: 'ENQUIRY_ASSIGNED',

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Copy, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Smartphone, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, Copy, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Smartphone, Trash2, Webhook, XCircle } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Select, Textarea, useToast } from '../components/ui';
@@ -890,6 +890,12 @@ const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?:
     subtitle: 'A second mailbox, e.g. Gmail with an App Password (smtp.gmail.com, port 465, TLS true). Choose it in the chat’s “From”, and it is used automatically if account 1 is offline.',
     icon: <GmailIcon className="h-5 w-5" />,
   },
+  automation: {
+    title: 'FastAPI / n8n Lead Webhook',
+    subtitle: 'Receive potential leads from FastAPI or n8n at POST /api/webhooks/leads (header X-TB-Webhook-Secret), and optionally push every new CRM lead out to an n8n / FastAPI URL.',
+    webhook: '/api/webhooks/leads',
+    icon: <Webhook className="h-5 w-5 text-forest" />,
+  },
 };
 
 const PROVIDER_GROUPS: { title: string; hint: string; keys: string[] }[] = [
@@ -897,6 +903,7 @@ const PROVIDER_GROUPS: { title: string; hint: string; keys: string[] }[] = [
   { title: 'WhatsApp', hint: 'Up to two WhatsApp numbers. Incoming chats are filed under the number they came in on.', keys: ['whatsapp', 'whatsapp2'] },
   { title: 'Facebook & Instagram', hint: 'Messenger and Instagram DMs in the chat, plus Lead Ad forms as enquiries.', keys: ['meta_leads', 'instagram'] },
   { title: 'Email', hint: 'Two sending accounts. Staff pick the “From” account in the chat.', keys: ['smtp', 'gmail'] },
+  { title: 'Automation (FastAPI & n8n)', hint: 'Two-way webhook sync for external FastAPI services and n8n workflows.', keys: ['automation'] },
 ];
 
 function Integrations() {

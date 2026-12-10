@@ -447,6 +447,36 @@ export async function retryWebhook(id: string) {
   return { ok: after.status === 'PROCESSED', status: after.status, error: after.error };
 }
 
+// ───────────── FastAPI / n8n Inbound Potential Lead Webhook ─────────────
+const automationLeadHandler = ah(async (req: Request, res) => {
+  const creds = await getCredentials<{ inboundSecret?: string }>('automation');
+  const expected = creds?.config.inboundSecret;
+  const auth = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : '';
+  const given = String(req.headers['x-tb-webhook-secret'] || auth || req.body?.secret || '');
+  if (!expected || !given || !safeEqual(expected, given)) throw new HttpError(401, 'Invalid webhook secret');
+
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const sub = normaliseSubmission(body, {
+    formKey: String(body.formKey || body.form_key || 'automation_webhook'),
+    formName: String(body.formName || body.form_name || 'FastAPI / n8n Lead'),
+    kind: 'ENQUIRY',
+  });
+  const result = await createEnquiryFromSubmission(
+    sub,
+    {
+      utmSource: body.utmSource ? String(body.utmSource) : body.utm_source ? String(body.utm_source) : 'automation',
+      utmMedium: body.utmMedium ? String(body.utmMedium) : body.utm_medium ? String(body.utm_medium) : 'webhook',
+      utmCampaign: body.utmCampaign ? String(body.utmCampaign) : body.utm_campaign ? String(body.utm_campaign) : undefined,
+      pageUrl: body.pageUrl ? String(body.pageUrl) : undefined,
+    },
+    { rawPayload: body },
+  );
+  res.status(201).json({ ok: true, id: result.enquiryId, code: result.code, merged: result.merged });
+});
+
+r.post('/leads', automationLeadHandler);
+r.post('/n8n', automationLeadHandler);
+
 /** Called by the jobs runner: retry failed events with back-off, up to 5 attempts. */
 export async function retryFailedWebhooks() {
   const failed = await prisma.webhookEvent.findMany({ where: { status: 'FAILED', attempts: { lt: 5 } }, take: 20, orderBy: { createdAt: 'asc' } });
