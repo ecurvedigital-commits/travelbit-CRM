@@ -73,8 +73,24 @@ export async function verifyWhatsApp(line: WhatsAppLine = 'whatsapp'): Promise<{
   const cfg = await withAppToken(c.config);
   if (!cfg.accessToken) return { ok: false, detail: 'No access token: add one here or the System user token under Meta app' };
   try {
-    const info = await graph<{ display_phone_number?: string; verified_name?: string }>(cfg, `/${cfg.phoneNumberId}?fields=display_phone_number,verified_name`);
-    return { ok: true, detail: `${info.verified_name || 'Business'} · ${info.display_phone_number || ''}`.trim() };
+    const info = await graph<{ display_phone_number?: string; verified_name?: string; status?: string; platform_type?: string; is_on_biz_app?: boolean }>(
+      cfg,
+      `/${cfg.phoneNumberId}?fields=display_phone_number,verified_name,status,platform_type,is_on_biz_app`,
+    );
+    const label = `${info.verified_name || 'Business'} · ${info.display_phone_number || ''}`.trim();
+    // Readable is not the same as usable: the number must be registered on the Cloud API.
+    if (info.platform_type && info.platform_type !== 'CLOUD_API') {
+      return {
+        ok: false,
+        detail: info.is_on_biz_app
+          ? `${label} is in use in the WhatsApp Business app only (API ${String(info.status || 'not connected').toLowerCase()}). Use "Connect WhatsApp Business app" to add it to the CRM and keep it on the phone.`
+          : `${label} is not registered on the WhatsApp Cloud API (${info.platform_type}).`,
+      };
+    }
+    if (info.status && !['CONNECTED', 'FLAGGED'].includes(info.status)) {
+      return { ok: false, detail: `${label}: Meta reports the number as ${info.status.toLowerCase()}, so messages cannot be sent or received yet.` };
+    }
+    return { ok: true, detail: `${label}${info.is_on_biz_app ? ' · also in the WhatsApp Business app' : ''}` };
   } catch (e) {
     return { ok: false, detail: (e as Error).message };
   }
