@@ -1,12 +1,18 @@
 import { Router } from 'express';
+import path from 'path';
+import fs from 'fs/promises';
+import crypto from 'crypto';
 import { z } from 'zod';
 import type { Channel, EnquirySource, Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { ah, notFound, badRequest } from '../lib/http';
 import { requirePermission } from '../middleware/auth';
 import { validate } from '../middleware/validate';
+import { chatUpload } from '../middleware/upload';
 import { customerScope } from '../services/scope';
-import { markFirstResponse, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppToCustomer, logCallOrNote } from '../services/messaging.service';
+import { markFirstResponse, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppToCustomer, logCallOrNote, type ChatAttachment } from '../services/messaging.service';
+import { fetchWhatsAppMedia } from '../integrations/whatsapp';
+import { env } from '../config/env';
 import { normalizePhone } from '../lib/phone';
 import { nextEnquiryCode } from '../lib/codes';
 import { getCredentials } from '../integrations/registry';
@@ -247,21 +253,45 @@ r.get(
 /** Message a customer on any channel; calls and internal notes are logged, not sent. */
 r.post(
   '/start',
-  validate(
-    z.object({
-      customerId: z.string(),
-      channel: z.enum(['WHATSAPP', 'EMAIL', 'MESSENGER', 'INSTAGRAM', 'CALL', 'NOTE']),
-      text: MESSAGE,
-      subject: z.string().max(200).optional(),
-      account: ACCOUNT.optional(),
-    }),
-  ),
+  chatUpload.single('file'),
   ah(async (req, res) => {
-    const customer = await prisma.customer.findFirst({ where: { id: req.body.customerId, ...customerScope(req) } });
+    const parsed = z
+      .object({
+        customerId: z.string(),
+        channel: z.enum(['WHATSAPP', 'EMAIL', 'MESSENGER', 'INSTAGRAM', 'CALL', 'NOTE']),
+        text: z.string().max(4000).optional().default(''),
+        subject: z.string().max(200).optional(),
+        account: ACCOUNT.optional(),
+      })
+      .parse(req.body);
+
+    const text = parsed.text.trim();
+    const file = req.file;
+    if (!text && !file) throw badRequest('Enter a message or attach a file');
+
+    const customer = await prisma.customer.findFirst({ where: { id: parsed.customerId, ...customerScope(req) } });
     if (!customer) throw notFound('Customer');
-    const channel = req.body.channel as 'WHATSAPP' | 'EMAIL' | 'MESSENGER' | 'INSTAGRAM' | 'CALL' | 'NOTE';
+    const channel = parsed.channel;
+
+    let attachment: ChatAttachment | undefined;
+    if (file) {
+      const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12);
+      const savedName = `${crypto.randomUUID()}${ext}`;
+      const dir = path.resolve(env.UPLOAD_DIR, 'chat-media');
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, savedName), file.buffer);
+      const base = (env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+      attachment = {
+        buffer: file.buffer,
+        filename: file.originalname || savedName,
+        mimeType: file.mimetype || 'application/octet-stream',
+        localUrl: `/api/public/chat-media/${savedName}`,
+        publicUrl: `${base}/api/public/chat-media/${savedName}`,
+      };
+    }
+
     if (channel === 'CALL' || channel === 'NOTE') {
-      await logCallOrNote(customer.id, channel, req.body.text, req.user!.id);
+      await logCallOrNote(customer.id, channel, text || `[attachment: ${attachment?.filename}]`, req.user!.id, attachment ? { attachments: [{ type: 'file', url: attachment.localUrl, name: attachment.filename, mimeType: attachment.mimeType }] } : undefined);
       if (channel === 'CALL') await markFirstResponse(customer.id);
       return res.json({ sent: false, status: 'LOGGED' });
     }
@@ -273,12 +303,23 @@ r.post(
     if (channel === 'EMAIL' && !customer.email) throw badRequest('This customer has no email address. Add one on the customer profile first.');
     const result =
       channel === 'WHATSAPP'
-        ? await sendWhatsAppToCustomer(customer, req.body.text, { userId: req.user!.id, account: req.body.account })
+        ? await sendWhatsAppToCustomer(customer, text, { userId: req.user!.id, account: parsed.account, attachment })
         : channel === 'EMAIL'
-          ? await sendEmailToCustomer(customer, req.body.subject || 'TravelBit Holidays', req.body.text, { userId: req.user!.id, account: req.body.account })
-          : await sendSocialToCustomer(customer.id, channel, req.body.text, { userId: req.user!.id });
+          ? await sendEmailToCustomer(customer, parsed.subject || 'TravelBit Holidays', text, { userId: req.user!.id, account: parsed.account, chatAttachment: attachment })
+          : await sendSocialToCustomer(customer.id, channel, text, { userId: req.user!.id, attachment });
     if (result.sent) await markFirstResponse(customer.id);
     res.json(result);
+  }),
+);
+
+r.get(
+  '/wa-media/:mediaId',
+  ah(async (req, res) => {
+    const line = typeof req.query.line === 'string' ? req.query.line : undefined;
+    const { buffer, mimeType } = await fetchWhatsAppMedia(req.params.mediaId, line);
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(buffer);
   }),
 );
 

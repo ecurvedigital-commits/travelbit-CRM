@@ -14,11 +14,20 @@ interface GraphLead {
   field_data?: { name: string; values: string[] }[];
 }
 
+interface GraphAttachment {
+  mime_type?: string;
+  name?: string;
+  file_url?: string;
+  image_data?: { url?: string };
+  video_data?: { url?: string };
+}
+
 interface GraphMessage {
   id: string;
   message?: string;
   created_time?: string;
   from?: { id: string; name?: string; username?: string };
+  attachments?: { data?: GraphAttachment[] };
 }
 
 interface GraphConversation {
@@ -88,7 +97,7 @@ export async function syncSocialConversations(platform: 'messenger' | 'instagram
   const res: { data: GraphConversation[] } = { data: [] };
   for (const gc of list.data ?? []) {
     try {
-      const m = await graphWithPage<{ data?: GraphMessage[] }>(`/${gc.id}/messages?fields=id,message,from,created_time&limit=20`, 30_000);
+      const m = await graphWithPage<{ data?: GraphMessage[] }>(`/${gc.id}/messages?fields=id,message,from,created_time,attachments{mime_type,name,file_url,image_data,video_data}&limit=20`, 30_000);
       res.data.push({ ...gc, messages: { data: m.data ?? [] } });
     } catch {
       // one slow or inaccessible chat must not stop the rest
@@ -114,7 +123,22 @@ export async function syncSocialConversations(platform: 'messenger' | 'instagram
       const outbound = m.from?.id ? ownIds.has(m.from.id) : false;
       const createdAt = m.created_time ? new Date(m.created_time) : new Date();
       if (createdAt > latestAt) latestAt = createdAt;
-      const body = m.message || '[attachment]';
+      const atts = (m.attachments?.data ?? [])
+        .map((a) => {
+          const url = a.image_data?.url || a.video_data?.url || a.file_url;
+          if (!url) return null;
+          const type = a.image_data?.url || a.mime_type?.startsWith('image/')
+            ? 'image'
+            : a.video_data?.url || a.mime_type?.startsWith('video/')
+              ? 'video'
+              : a.mime_type?.startsWith('audio/')
+                ? 'audio'
+                : 'file';
+          return { type, url, name: a.name, mimeType: a.mime_type };
+        })
+        .filter((x): x is NonNullable<typeof x> => !!x);
+      const mediaUrl = atts[0]?.url;
+      const body = m.message || (atts.length ? atts.map((a) => `[${a.type}${a.name ? `: ${a.name}` : ''}]`).join(' ') : '[attachment]');
       const existing = await prisma.message.findUnique({ where: { externalId: m.id }, select: { id: true } });
       if (!existing) {
         await prisma.message.create({
@@ -123,10 +147,11 @@ export async function syncSocialConversations(platform: 'messenger' | 'instagram
             direction: outbound ? 'OUTBOUND' : 'INBOUND',
             channel,
             body,
+            mediaUrl,
             status: outbound ? 'SENT' : 'RECEIVED',
             externalId: m.id,
             createdAt,
-            meta: { synced: true },
+            meta: { synced: true, ...(atts.length ? { attachments: atts } : {}) } as never,
           },
         });
         msgCount++;

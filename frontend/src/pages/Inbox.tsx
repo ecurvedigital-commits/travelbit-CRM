@@ -8,7 +8,7 @@ import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'r
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, ExternalLink, Mail, MessageCircle, Phone, Plus, RefreshCw, Send, StickyNote, UserRound } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Send, StickyNote, UserRound, X } from 'lucide-react';
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Avatar, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Textarea, useToast } from '../components/ui';
@@ -389,11 +389,14 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
   const [subject, setSubject] = useState('');
   const [result, setResult] = useState<SendResultData | null>(null);
   const [account, setAccount] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   // New customer or tab → sensible default ("Reply via" follows the tab, if the customer can be reached that way).
   useEffect(() => {
     setVia(pickVia(tab.reply, c));
     setResult(null);
+    setFile(null);
   }, [customerId, tab.reply, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const lineInfo = linesFor(via, status, c);
   const effectiveDefault = preferredAccount && lineInfo.lines.some((l) => l.key === preferredAccount) ? preferredAccount : lineInfo.def;
@@ -404,17 +407,30 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
   }, [data?.messages?.length, qc]);
 
   const send = useMutation({
-    mutationFn: () =>
-      api.post<SendResultData>('/inbox/start', {
+    mutationFn: () => {
+      if (file) {
+        const fd = new FormData();
+        fd.append('customerId', customerId);
+        fd.append('channel', via);
+        fd.append('text', text.trim());
+        if (via === 'EMAIL' && subject) fd.append('subject', subject);
+        if ((via === 'WHATSAPP' || via === 'EMAIL') && account) fd.append('account', account);
+        fd.append('file', file);
+        return api.post<SendResultData>('/inbox/start', fd);
+      }
+      return api.post<SendResultData>('/inbox/start', {
         customerId,
         channel: via,
         text: text.trim(),
         subject: via === 'EMAIL' ? subject || undefined : undefined,
         account: (via === 'WHATSAPP' || via === 'EMAIL') && account ? account : undefined,
-      }),
+      });
+    },
     onSuccess: (r) => {
       setResult(r);
       setText('');
+      setFile(null);
+      if (fileRef.current) fileRef.current.value = '';
       qc.invalidateQueries({ queryKey: ['inbox'] });
       if (r.sent) toast.success(via === 'EMAIL' ? 'Email sent' : via === 'MESSENGER' ? 'Messenger reply sent' : via === 'INSTAGRAM' ? 'Instagram reply sent' : 'WhatsApp message sent');
       else if (r.status === 'LOGGED') toast.success(via === 'CALL' ? 'Call logged' : 'Note added');
@@ -441,7 +457,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
   const vias = VIA.filter((x) => (x.key === 'MESSENGER' || x.key === 'INSTAGRAM' ? hasDm(c, x.key) : true));
   const sentLabel = via === 'EMAIL' ? 'Email' : via === 'MESSENGER' ? 'Messenger reply' : via === 'INSTAGRAM' ? 'Instagram reply' : 'WhatsApp message';
   const missing = unfilledVars(text);
-  const submit = () => text.trim() && !missing.length && !send.isPending && send.mutate();
+  const submit = () => (text.trim() || file) && !missing.length && !send.isPending && send.mutate();
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
@@ -567,7 +583,40 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
           </div>
         )}
         {via === 'EMAIL' && <input className="input" placeholder="Subject (default: TravelBit Holidays)" value={subject} onChange={(e) => setSubject(e.target.value)} />}
+        {file && (
+          <div className="flex items-center gap-2 rounded-xl border border-forest/20 bg-mint-soft px-3 py-1.5 text-xs text-forest">
+            <Paperclip className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate font-medium">{file.name}</span>
+            <span className="shrink-0 text-[11px] text-ink-muted">{(file.size / 1024).toFixed(0)} KB</span>
+            <button
+              type="button"
+              onClick={() => {
+                setFile(null);
+                if (fileRef.current) fileRef.current.value = '';
+              }}
+              className="rounded p-0.5 hover:bg-white/60"
+              aria-label="Remove attachment"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
         <div className="flex gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            className="hidden"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
+          <button
+            type="button"
+            className="btn-outline shrink-0 self-end !px-3"
+            onClick={() => fileRef.current?.click()}
+            title="Attach any image, video, audio, PDF or document (up to 25 MB)"
+            aria-label="Attach file"
+          >
+            <Paperclip className="h-4 w-4" />
+          </button>
           <textarea
             className={clsx('input min-h-[44px]', via === 'NOTE' && '!bg-amber-50/60')}
             rows={2}
@@ -578,8 +627,8 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit();
             }}
           />
-          <button className={clsx('shrink-0 self-end', via === 'WHATSAPP' ? 'btn-wa' : 'btn-forest')} disabled={!text.trim() || !!missing.length || send.isPending} onClick={submit}>
-            <Send className="h-4 w-4" /> <span className="hidden sm:inline">{send.isPending ? 'Saving…' : v.button}</span>
+          <button className={clsx('shrink-0 self-end', via === 'WHATSAPP' ? 'btn-wa' : 'btn-forest')} disabled={(!text.trim() && !file) || !!missing.length || send.isPending} onClick={submit}>
+            <Send className="h-4 w-4" /> <span className="hidden sm:inline">{send.isPending ? 'Sending…' : v.button}</span>
           </button>
         </div>
         <div className="text-[10px] text-ink-faint">Ctrl + Enter to send.</div>

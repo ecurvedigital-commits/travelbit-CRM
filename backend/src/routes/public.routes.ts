@@ -4,7 +4,10 @@
  * honeypot fields and a per-IP rate limit.
  */
 import { Router, type Request } from 'express';
+import path from 'path';
+import fs from 'fs';
 import { z } from 'zod';
+import { env } from '../config/env';
 import { prisma } from '../lib/prisma';
 import { ah, badRequest, HttpError, notFound } from '../lib/http';
 import { sha256 } from '../lib/crypto';
@@ -208,5 +211,13 @@ r.post(
     res.json({ ok: true });
   }),
 );
+
+r.get('/chat-media/:file', (req, res) => {
+  const file = path.basename(String(req.params.file || ''));
+  if (!/^[a-zA-Z0-9._-]+$/.test(file)) return res.sendStatus(400);
+  const full = path.resolve(env.UPLOAD_DIR, 'chat-media', file);
+  if (!fs.existsSync(full)) return res.sendStatus(404);
+  res.sendFile(full);
+});
 
 export default r;

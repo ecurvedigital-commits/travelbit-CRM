@@ -96,6 +96,36 @@ export async function sendSocialText(channel: 'MESSENGER' | 'INSTAGRAM', recipie
   }
 }
 
+export async function sendSocialAttachment(
+  channel: 'MESSENGER' | 'INSTAGRAM',
+  recipientId: string,
+  type: 'image' | 'video' | 'audio' | 'file',
+  url: string,
+): Promise<SocialSendResult> {
+  const fallbackUrl = inboxUrl(channel);
+  const page = await getConnected<PageConfig>('meta_leads');
+  if (!page) return { sent: false, reason: 'Facebook Page not connected', fallbackUrl };
+  if (channel === 'INSTAGRAM' && !(await getConnected<InstagramConfig>('instagram'))) return { sent: false, reason: 'Instagram not connected', fallbackUrl };
+  try {
+    const token = await pageToken(page);
+    const res = await fetch(`${GRAPH}/${page.pageId}/messages?access_token=${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recipient: { id: recipientId },
+        messaging_type: 'RESPONSE',
+        message: { attachment: { type, payload: { url, is_reusable: true } } },
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const body = (await res.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
+    if (!res.ok || !body.message_id) throw new Error(body.error?.message || `Send attachment failed (${res.status})`);
+    return { sent: true, externalId: body.message_id };
+  } catch (e) {
+    return { sent: false, reason: (e as Error).message, fallbackUrl };
+  }
+}
+
 export async function verifyMetaApp(): Promise<{ ok: boolean; detail: string }> {
   const c = await getCredentials<MetaAppConfig>('meta_app');
   if (!c) return { ok: false, detail: 'Credentials not saved' };

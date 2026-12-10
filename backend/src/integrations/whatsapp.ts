@@ -118,16 +118,24 @@ export async function sendWhatsAppTemplate(toE164: string, templateName: string,
   }
 }
 
-/** Upload a PDF and send it as a document message. */
-export async function sendWhatsAppDocument(toE164: string, pdf: Buffer, filename: string, caption: string, fallbackText: string, preferredLine?: string | null): Promise<SendResult> {
+/** Upload any image, video, audio or document and send it via WhatsApp Cloud API. */
+export async function sendWhatsAppMedia(
+  toE164: string,
+  buffer: Buffer,
+  mimeType: string,
+  filename: string,
+  caption: string,
+  fallbackText: string,
+  preferredLine?: string | null,
+): Promise<SendResult> {
   const r0 = await resolveLine(preferredLine);
   const cfg = r0?.cfg;
   if (!cfg) return { sent: false, reason: 'WhatsApp Cloud API not connected', fallbackUrl: waMeLink(toE164, fallbackText) };
   try {
     const form = new FormData();
     form.append('messaging_product', 'whatsapp');
-    form.append('type', 'application/pdf');
-    form.append('file', new Blob([pdf], { type: 'application/pdf' }), filename);
+    form.append('type', mimeType);
+    form.append('file', new Blob([buffer], { type: mimeType }), filename);
     const up = await fetch(`${GRAPH}/${cfg.phoneNumberId}/media`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cfg.accessToken}` },
@@ -136,14 +144,43 @@ export async function sendWhatsAppDocument(toE164: string, pdf: Buffer, filename
     });
     const media = (await up.json()) as { id?: string; error?: { message: string } };
     if (!up.ok || !media.id) throw new Error(media.error?.message || 'Media upload failed');
+
+    const kind = mimeType.startsWith('image/')
+      ? 'image'
+      : mimeType.startsWith('video/')
+        ? 'video'
+        : mimeType.startsWith('audio/')
+          ? 'audio'
+          : 'document';
+    const payload: Record<string, unknown> = { id: media.id };
+    if (kind === 'document') payload.filename = filename;
+    if (kind !== 'audio' && caption) payload.caption = caption;
+
     const r = await graph<{ messages: { id: string }[] }>(cfg, `/${cfg.phoneNumberId}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ messaging_product: 'whatsapp', to: waNumber(toE164), type: 'document', document: { id: media.id, filename, caption } }),
+      body: JSON.stringify({ messaging_product: 'whatsapp', to: waNumber(toE164), type: kind, [kind]: payload }),
     });
     return { sent: true, externalId: r.messages[0].id, account: r0!.line };
   } catch (e) {
     return { sent: false, reason: (e as Error).message, fallbackUrl: waMeLink(toE164, fallbackText), account: r0!.line };
   }
+}
+
+/** Upload a PDF and send it as a document message. */
+export async function sendWhatsAppDocument(toE164: string, pdf: Buffer, filename: string, caption: string, fallbackText: string, preferredLine?: string | null): Promise<SendResult> {
+  return sendWhatsAppMedia(toE164, pdf, 'application/pdf', filename, caption, fallbackText, preferredLine);
+}
+
+/** Download an inbound WhatsApp media asset using the line's access token. */
+export async function fetchWhatsAppMedia(mediaId: string, preferredLine?: string | null): Promise<{ buffer: Buffer; mimeType: string }> {
+  const r0 = await resolveLine(preferredLine);
+  const cfg = r0?.cfg;
+  if (!cfg) throw new Error('WhatsApp not connected');
+  const meta = await graph<{ url?: string; mime_type?: string }>(cfg, `/${mediaId}`);
+  if (!meta.url) throw new Error('Media URL not available');
+  const res = await fetch(meta.url, { headers: { Authorization: `Bearer ${cfg.accessToken}` }, signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`Media download failed (${res.status})`);
+  return { buffer: Buffer.from(await res.arrayBuffer()), mimeType: meta.mime_type || res.headers.get('content-type') || 'application/octet-stream' };
 }
 
 /** Meta signs webhook bodies: X-Hub-Signature-256: sha256=<hmac(appSecret, rawBody)> */

@@ -55,8 +55,10 @@ interface WaMessage {
   text?: { body: string };
   button?: { text: string };
   interactive?: { button_reply?: { title: string }; list_reply?: { title: string } };
-  image?: { caption?: string };
-  document?: { caption?: string; filename?: string };
+  image?: { id?: string; mime_type?: string; caption?: string };
+  video?: { id?: string; mime_type?: string; caption?: string };
+  audio?: { id?: string; mime_type?: string };
+  document?: { id?: string; mime_type?: string; caption?: string; filename?: string };
 }
 interface WaStatus {
   id: string;
@@ -70,12 +72,27 @@ const processWhatsAppMessage: Processor = async (p) => {
   const phone = normalizePhone(`+${m.from}`);
   if (!phone) throw new Error(`Unparseable WhatsApp number ${m.from}`);
   const text =
-    m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? m.image?.caption ?? m.document?.caption ?? `[${m.type} message]`;
+    m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? m.image?.caption ?? m.video?.caption ?? m.document?.caption ?? `[${m.type} message]`;
+  const waMedia = m.image ?? m.video ?? m.audio ?? m.document;
+  const waMediaId = waMedia?.id;
+  const waMediaUrl = waMediaId ? `/api/inbox/wa-media/${encodeURIComponent(waMediaId)}${line ? `?line=${encodeURIComponent(line)}` : ''}` : undefined;
+  const waAttachment = waMediaId
+    ? [{ type: m.type === 'document' ? 'file' : m.type, url: waMediaUrl, name: m.document?.filename, mimeType: waMedia?.mime_type }]
+    : undefined;
   const { customer, enquiryId } = await handleInboundWhatsApp(phone, p.profileName as string | undefined, text);
   const conv = await getConversation(customer.id, 'WHATSAPP', phone, line);
   await prisma.message.upsert({
     where: { externalId: m.id },
-    create: { conversationId: conv.id, direction: 'INBOUND', channel: 'WHATSAPP', body: text, status: 'RECEIVED', externalId: m.id, meta: { type: m.type, enquiryId, ...(line ? { account: line } : {}) } },
+    create: {
+      conversationId: conv.id,
+      direction: 'INBOUND',
+      channel: 'WHATSAPP',
+      body: text,
+      mediaUrl: waMediaUrl,
+      status: 'RECEIVED',
+      externalId: m.id,
+      meta: { type: m.type, enquiryId, ...(line ? { account: line } : {}), ...(waAttachment ? { attachments: waAttachment } : {}) } as never,
+    },
     update: {},
   });
   await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 }, lastMessageAt: new Date() } });
@@ -121,7 +138,10 @@ const processSocialMessage: Processor = async (p) => {
   const mid = ev.message?.mid ?? ev.postback?.mid;
   if (!mid) return;
   const text = socialText(ev);
-  const mediaUrl = ev.message?.attachments?.find((a) => a.payload?.url)?.payload?.url;
+  const attachments = (ev.message?.attachments ?? [])
+    .filter((a) => a.payload?.url)
+    .map((a) => ({ type: a.type ?? 'file', url: a.payload!.url! }));
+  const mediaUrl = attachments[0]?.url;
 
   // Echo: a reply sent from the Page / Instagram app (or by the CRM itself). Show it in the
   // thread so the CRM has the whole conversation; the CRM's own sends are already logged.
@@ -130,7 +150,7 @@ const processSocialMessage: Processor = async (p) => {
     if (!conv) return;
     await prisma.message.upsert({
       where: { externalId: mid },
-      create: { conversationId: conv.id, direction: 'OUTBOUND', channel, body: text, mediaUrl, status: 'SENT', externalId: mid, meta: { via: 'meta_app' } },
+      create: { conversationId: conv.id, direction: 'OUTBOUND', channel, body: text, mediaUrl, status: 'SENT', externalId: mid, meta: { via: 'meta_app', ...(attachments.length ? { attachments } : {}) } as never },
       update: {},
     });
     await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: new Date() } });
@@ -145,7 +165,16 @@ const processSocialMessage: Processor = async (p) => {
   const conv = await getConversation(customer.id, channel, senderId);
   await prisma.message.upsert({
     where: { externalId: mid },
-    create: { conversationId: conv.id, direction: 'INBOUND', channel, body: text, mediaUrl, status: 'RECEIVED', externalId: mid, meta: { enquiryId, ...(profile.username ? { username: profile.username } : {}) } },
+    create: {
+      conversationId: conv.id,
+      direction: 'INBOUND',
+      channel,
+      body: text,
+      mediaUrl,
+      status: 'RECEIVED',
+      externalId: mid,
+      meta: { enquiryId, ...(profile.username ? { username: profile.username } : {}), ...(attachments.length ? { attachments } : {}) } as never,
+    },
     update: {},
   });
   await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 }, lastMessageAt: new Date() } });

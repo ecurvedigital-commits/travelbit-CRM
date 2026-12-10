@@ -1,22 +1,94 @@
 import clsx from 'clsx';
-import { Mail, MessageCircle, Phone, StickyNote } from 'lucide-react';
+import { ExternalLink, FileText, Mail, MessageCircle, Phone, StickyNote } from 'lucide-react';
 import { StatusPill } from './StatusChip';
 import { dateTime } from '../utils/format';
 
 const LABEL: Record<string, string> = { WHATSAPP: 'WhatsApp', EMAIL: 'Email', MESSENGER: 'Messenger', INSTAGRAM: 'Instagram', CALL: 'Call log', SMS: 'SMS', NOTE: 'Internal note' };
 const ACCOUNT_LABEL: Record<string, string> = { whatsapp: 'no. 1', whatsapp2: 'no. 2', smtp: 'account 1', gmail: 'account 2' };
 
+interface AttachmentItem {
+  type?: string;
+  url: string;
+  name?: string;
+  mimeType?: string;
+}
+
+function isSafeUrl(u: string) {
+  return /^https?:\/\//i.test(u) || u.startsWith('/api/');
+}
+
+function inferKind(att: AttachmentItem): 'image' | 'video' | 'audio' | 'file' {
+  const t = (att.type || '').toLowerCase();
+  const mime = (att.mimeType || '').toLowerCase();
+  const url = att.url.toLowerCase();
+  if (t === 'image' || mime.startsWith('image/') || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(url)) return 'image';
+  if (t === 'video' || t === 'ig_reel' || mime.startsWith('video/') || /\.(mp4|mov|webm|m4v)(\?|$)/i.test(url)) return 'video';
+  if (t === 'audio' || mime.startsWith('audio/') || /\.(mp3|ogg|wav|m4a|opus)(\?|$)/i.test(url)) return 'audio';
+  return 'file';
+}
+
+function AttachmentPreview({ att }: { att: AttachmentItem }) {
+  if (!isSafeUrl(att.url)) return null;
+  const kind = inferKind(att);
+  if (kind === 'image') {
+    return (
+      <a href={att.url} target="_blank" rel="noreferrer" className="mt-1.5 block overflow-hidden rounded-xl border border-black/10">
+        <img src={att.url} alt={att.name || 'Image attachment'} className="max-h-64 w-full max-w-[280px] object-cover transition hover:opacity-95" loading="lazy" />
+      </a>
+    );
+  }
+  if (kind === 'video') {
+    return (
+      <div className="mt-1.5 space-y-1">
+        <video src={att.url} controls playsInline preload="metadata" className="max-h-64 w-full max-w-[280px] rounded-xl bg-black/90" />
+        <a href={att.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold underline opacity-80 hover:opacity-100">
+          <ExternalLink className="h-3 w-3" /> {att.type === 'ig_reel' ? 'Open Reel / Video' : 'Open video'}
+        </a>
+      </div>
+    );
+  }
+  if (kind === 'audio') {
+    return (
+      <div className="mt-1.5">
+        <audio src={att.url} controls className="max-w-[260px]" />
+      </div>
+    );
+  }
+  return (
+    <a
+      href={att.url}
+      target="_blank"
+      rel="noreferrer"
+      className="mt-1.5 flex items-center gap-2 rounded-xl border border-black/10 bg-black/[0.04] px-2.5 py-2 text-xs font-medium text-ink transition hover:bg-black/[0.08]"
+    >
+      <FileText className="h-4 w-4 shrink-0 text-forest" />
+      <span className="min-w-0 flex-1 truncate">{att.name || (att.type === 'share' ? 'Shared post / link' : 'Open attachment')}</span>
+      <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-70" />
+    </a>
+  );
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function Bubble({ m }: { m: any }) {
+  const rawAtts: AttachmentItem[] = Array.isArray(m.meta?.attachments)
+    ? m.meta.attachments.filter((a: any) => a && typeof a === 'object' && typeof a.url === 'string')
+    : [];
+  if (!rawAtts.length && typeof m.mediaUrl === 'string') {
+    rawAtts.push({ type: m.meta?.type, url: m.mediaUrl, name: m.meta?.attachment });
+  }
+
   // Internal notes are for the team only, never sent: shown centred so nobody mistakes them for a message.
   if (m.channel === 'NOTE' || m.direction === 'INTERNAL') {
     return (
       <div className="flex justify-center">
-        <div className="max-w-[85%] rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 shadow-sm dark:border-amber-700/50 dark:bg-amber-900/30 dark:text-amber-100">
+        <div className="max-w-[85%] rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 shadow-sm">
           <div className="mb-0.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider opacity-70">
             <StickyNote className="h-3 w-3" /> Internal note · not visible to the customer
           </div>
           <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</div>
+          {rawAtts.map((a, i) => (
+            <AttachmentPreview key={i} att={a} />
+          ))}
           <div className="mt-1 text-right text-[10px] opacity-70">
             {m.sentBy?.name && <span>{m.sentBy.name} · </span>}
             {dateTime(m.createdAt)}
@@ -44,19 +116,17 @@ export function Bubble({ m }: { m: any }) {
           {LABEL[m.channel] ?? m.channel} {m.meta?.account && ACCOUNT_LABEL[m.meta.account] && `· ${ACCOUNT_LABEL[m.meta.account]}`} {m.templateName && `· ${m.templateName}`}
         </div>
         {m.subject && <div className="font-semibold">{m.subject}</div>}
-        <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</div>
-        {m.mediaUrl && /^https:\/\//.test(m.mediaUrl) && (
-          <a href={m.mediaUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-semibold underline">
-            Open attachment
-          </a>
-        )}
+        {m.body && <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</div>}
+        {rawAtts.map((a, i) => (
+          <AttachmentPreview key={i} att={a} />
+        ))}
         <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] opacity-70">
           {m.sentBy?.name && <span>{m.sentBy.name} ·</span>}
           {dateTime(m.createdAt)}
           {out && !isCall && <StatusPill status={m.status} />}
         </div>
         {m.status === 'NOT_SENT' && (
-          <div className="mt-1 text-[11px] text-amber-800 dark:text-amber-300">
+          <div className="mt-1 text-[11px] text-amber-800">
             Not delivered automatically{m.error ? ` – ${m.error}` : ''}.{' '}
             {m.fallbackUrl && (
               <a href={m.fallbackUrl} target="_blank" rel="noreferrer" className="font-semibold underline">
