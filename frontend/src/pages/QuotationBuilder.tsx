@@ -110,7 +110,7 @@ function toPayload(d: Draft) {
 export default function QuotationBuilder() {
   const { id } = useParams();
   const [sp] = useSearchParams();
-  const enquiryParam = sp.get('enquiry');
+  const enquiryParam = sp.get('enquiry') || sp.get('enquiryId');
   const isNew = !id;
 
   const existing = useQuery<any>({ queryKey: ['quotation', id], queryFn: () => api.get(`/quotations/${id}`), enabled: !isNew });

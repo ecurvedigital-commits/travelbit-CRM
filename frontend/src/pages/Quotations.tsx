@@ -127,7 +127,7 @@ export default function Quotations() {
                           <td className="text-right font-semibold">{e.budget ? inr(e.budget) : '—'}</td>
                           <td className="text-xs">{e.assignedTo?.name ?? 'Unassigned'}</td>
                           <td className="text-right">
-                            <Link to={`/quotations/new?enquiryId=${e.id}`} className="btn-primary btn-sm">
+                            <Link to={`/quotations/new?enquiry=${e.id}`} className="btn-primary btn-sm">
                               Build quotation
                             </Link>
                           </td>
