@@ -82,10 +82,11 @@ export async function getConnected<T = Record<string, string>>(provider: Provide
   return c && c.status === 'CONNECTED' ? c.config : null;
 }
 
-export async function saveCredentials(provider: Provider, config: Record<string, string>) {
+export async function saveCredentials(provider: Provider, config: Record<string, string>, opts: { remove?: string[] } = {}) {
   const existing = await getCredentials(provider);
   // empty secret fields keep the previously stored value
   const merged: Record<string, string> = { ...(existing?.config || {}) };
+  for (const k of opts.remove ?? []) delete merged[k];
   for (const [k, v] of Object.entries(config)) if (v !== undefined && v !== '') merged[k] = String(v);
   await prisma.integrationCredential.upsert({
     where: { provider },

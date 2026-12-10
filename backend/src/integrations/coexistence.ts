@@ -82,15 +82,22 @@ export async function connectCoexistence(
   // 3. webhooks for this WABA come to our app
   await call(`/${wabaId}/subscribed_apps`, token, { method: 'POST' });
 
-  // 4. save + verify the line
+  // 4. save + verify the line. The signup token may expire (e.g. 60 days); when the never-expiring
+  //    System user token can reach this number, the line uses that one instead.
   const displayNumber = phone.display_phone_number?.replace(/[^\d+]/g, '') || undefined;
-  await saveCredentials(line, {
-    phoneNumberId: phone.id,
-    businessAccountId: wabaId,
-    ...(displayNumber ? { displayNumber } : {}),
-    accessToken: token,
-    coexistence: 'true',
-  });
+  const systemToken = app.config.systemUserToken;
+  const systemWorks = systemToken ? await call(`/${phone.id}?fields=id`, systemToken).then(() => true, () => false) : false;
+  await saveCredentials(
+    line,
+    {
+      phoneNumberId: phone.id,
+      businessAccountId: wabaId,
+      ...(displayNumber ? { displayNumber } : {}),
+      ...(systemWorks ? {} : { accessToken: token }),
+      coexistence: 'true',
+    },
+    { remove: systemWorks ? ['accessToken'] : [] },
+  );
   const verified = await verifyWhatsApp(line);
   await setStatus(line, verified.ok, verified.ok ? undefined : verified.detail);
 
