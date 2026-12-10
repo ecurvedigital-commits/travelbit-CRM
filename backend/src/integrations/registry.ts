@@ -14,7 +14,7 @@ type FieldDef = { key: string; label: string; secret?: boolean; optional?: boole
 const waFields = (n: string): FieldDef[] => [
   { key: 'phoneNumberId', label: `Phone number ID (${n})` },
   { key: 'businessAccountId', label: 'WhatsApp Business Account ID' },
-  { key: 'displayNumber', label: 'Display number (e.g. +91 88517 70775)', optional: true },
+  { key: 'displayNumber', label: 'Display number (e.g. +91 98XXXXXXXX)', optional: true },
   { key: 'accessToken', label: 'Access token (blank = use the Meta app token)', secret: true, optional: true },
   { key: 'appSecret', label: 'App secret (blank = use the Meta app secret)', secret: true, optional: true },
   { key: 'verifyToken', label: 'Webhook verify token (blank = use the Meta app one)', secret: true, optional: true },
