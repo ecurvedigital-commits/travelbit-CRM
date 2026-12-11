@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Plus } from 'lucide-react';
+import { FileText, Plus, Upload } from 'lucide-react';
 import { api, openFile, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { UploadQuotationModal } from '../components/UploadQuotationModal';
 import { Card, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Select, Tabs, useToast } from '../components/ui';
 import { StatusPill } from '../components/StatusChip';
 import { ago, inr } from '../utils/format';
@@ -16,6 +17,7 @@ export default function Quotations() {
   const nav = useNavigate();
   const [tab, setTab] = useState<T>('all');
   const [addOpen, setAddOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [enquiryId, setEnquiryId] = useState('');
   const toast = useToast();
   const enquiries = useQuery<{ items: any[] }>({
@@ -42,9 +44,14 @@ export default function Quotations() {
         subtitle="Create quotations from an enquiry. Customer views of the shared link are tracked."
         actions={
           can('quotation.manage') && (
-            <button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
-              <Plus className="h-4 w-4" /> New quotation
-            </button>
+            <div className="flex items-center gap-2">
+              <button className="btn-primary btn-sm" onClick={() => setUploadOpen(true)}>
+                <Upload className="h-4 w-4" /> Upload quotation
+              </button>
+              <button className="btn-outline btn-sm" onClick={() => setAddOpen(true)}>
+                <Plus className="h-4 w-4" /> Build quotation
+              </button>
+            </div>
           )
         }
       />
@@ -104,7 +111,7 @@ export default function Quotations() {
                         <td>{q.approvalStatus !== 'NOT_REQUIRED' && <StatusPill status={q.approvalStatus} />}</td>
                         <td className="text-xs">{q.createdBy?.name}</td>
                         <td>
-                          <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/quotations/${q.id}/pdf`).catch(toast.error)} aria-label="PDF">
+                          <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/quotations/${q.id}/file`).catch(toast.error)} aria-label="File">
                             <FileText className="h-4 w-4" />
                           </button>
                         </td>
@@ -162,6 +169,7 @@ export default function Quotations() {
           </div>
         )}
       </Card>
+      <UploadQuotationModal open={uploadOpen} onClose={() => setUploadOpen(false)} />
       <Modal
         open={addOpen}
         onClose={() => setAddOpen(false)}

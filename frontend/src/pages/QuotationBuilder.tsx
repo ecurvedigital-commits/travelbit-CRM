@@ -227,8 +227,8 @@ function Builder({ q, initial, priceNote }: { q: any | null; initial: Draft; pri
         actions={
           <>
             {q && (
-              <button className="btn-outline btn-sm" onClick={() => openFile(`/quotations/${q.id}/pdf`).catch(toast.error)}>
-                <FileText className="h-4 w-4" /> PDF
+              <button className="btn-outline btn-sm" onClick={() => openFile(`/quotations/${q.id}/file`).catch(toast.error)}>
+                <FileText className="h-4 w-4" /> {q.itinerary?.uploadedFile ? 'Download file' : 'PDF'}
               </button>
             )}
             {editable && (

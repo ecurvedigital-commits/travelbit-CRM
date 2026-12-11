@@ -12,7 +12,7 @@ import { num, serialize } from '../lib/money';
 import { sendExport } from '../lib/export';
 import { getSetting } from '../lib/settings';
 import { calculateCancellation } from '../services/pricing';
-import { BOOKING_FLOW, recalcBooking } from '../services/booking.service';
+import { BOOKING_FLOW, recalcBooking, syncBookedEnquiries } from '../services/booking.service';
 import { changeStatus } from '../services/enquiry.service';
 import { manifestPdf, voucherPdf, quotationPdf } from '../pdf/documents';
 import { renderTemplate, sendEmailToCustomer, sendWhatsAppToCustomer } from '../services/messaging.service';
@@ -32,6 +32,7 @@ const day = (s: string) => {
 r.get(
   '/',
   ah(async (req, res) => {
+    await syncBookedEnquiries();
     const q = req.query as Record<string, string | undefined>;
     const and: Prisma.BookingWhereInput[] = [bookingScope(req)];
     if (q.status) and.push({ status: { in: q.status.split(',') as never } });

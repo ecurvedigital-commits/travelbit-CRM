@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, CalendarClock, ExternalLink, FileText, Mail, MessageCircle, Phone, Plus, Send, Star, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, CalendarClock, ExternalLink, FileText, Mail, MessageCircle, Phone, Plus, Send, Star, Trash2, Upload, Users } from 'lucide-react';
 import { api, openFile } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, salesUsers } from '../hooks/useLookups';
+import { UploadQuotationModal } from '../components/UploadQuotationModal';
 import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, Select, Tabs, Textarea, useToast } from '../components/ui';
 import { EnquiryStatus, StatusPill, BookingStatus, PaymentStatus } from '../components/StatusChip';
 import { SendResult, type SendResultData } from '../components/SendResult';
@@ -421,6 +422,7 @@ function QuotationsTab({ e }: { e: any }) {
   const nav = useNavigate();
   const [cmp, setCmp] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   return (
     <Card
       title="Quotations"
@@ -433,9 +435,14 @@ function QuotationsTab({ e }: { e: any }) {
             </button>
           )}
           {can('quotation.manage') && (
-            <Link to={`/quotations/new?enquiry=${e.id}`} className="btn-primary btn-sm">
-              <Plus className="h-4 w-4" /> New quotation
-            </Link>
+            <>
+              <button className="btn-outline btn-sm" onClick={() => setUploadOpen(true)}>
+                <Upload className="h-4 w-4" /> Upload file
+              </button>
+              <Link to={`/quotations/new?enquiry=${e.id}`} className="btn-primary btn-sm">
+                <Plus className="h-4 w-4" /> Build quotation
+              </Link>
+            </>
           )}
         </>
       }
@@ -480,7 +487,7 @@ function QuotationsTab({ e }: { e: any }) {
                   </td>
                   <td>{q.approvalStatus !== 'NOT_REQUIRED' && <StatusPill status={q.approvalStatus} />}</td>
                   <td className="whitespace-nowrap">
-                    <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/quotations/${q.id}/pdf`).catch(toast.error)} aria-label="PDF">
+                    <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/quotations/${q.id}/file`).catch(toast.error)} aria-label="File">
                       <FileText className="h-4 w-4" />
                     </button>
                     <button className="btn-ghost btn-sm" onClick={() => nav(`/quotations/${q.id}`)}>
@@ -494,6 +501,7 @@ function QuotationsTab({ e }: { e: any }) {
         </div>
       )}
       {compareOpen && <CompareQuotes ids={cmp} onClose={() => setCompareOpen(false)} />}
+      <UploadQuotationModal open={uploadOpen} onClose={() => setUploadOpen(false)} fixedEnquiryId={e.id} />
     </Card>
   );
 }

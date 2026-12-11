@@ -2,6 +2,66 @@ import { prisma } from '../lib/prisma';
 import type { Tx } from '../lib/prisma';
 import { bookingBalance } from './pricing';
 import { num } from '../lib/money';
+import { nextBookingCode } from '../lib/codes';
+import { logActivity } from '../lib/audit';
+
+/** Creates a Booking from an Enquiry marked BOOKED if one does not already exist. */
+export async function ensureBookingForEnquiry(enquiryId: string, userId?: string | null) {
+  const existing = await prisma.booking.findFirst({ where: { enquiryId, deletedAt: null } });
+  if (existing) return existing;
+  const e = await prisma.enquiry.findUnique({
+    where: { id: enquiryId },
+    include: {
+      customer: true,
+      destination: true,
+      package: true,
+      quotations: { where: { deletedAt: null }, orderBy: { version: 'desc' } },
+    },
+  });
+  if (!e || !e.customerId) return null;
+  const bestQuote = e.quotations.find((q) => q.status === 'ACCEPTED') ?? e.quotations.find((q) => q.status !== 'REJECTED');
+  const quoteInUse = bestQuote ? await prisma.booking.findFirst({ where: { quotationId: bestQuote.id, deletedAt: null }, select: { id: true } }) : null;
+  const totalAmount = bestQuote ? num(bestQuote.grandTotal) : num(e.budget);
+  const startDate = e.travelDate ?? new Date(Date.now() + 7 * 86_400_000);
+  const nights = e.package?.nights ?? 4;
+  const endDate = new Date(startDate.getTime() + nights * 86_400_000);
+  const paxCount = e.paxCount ?? ((e.adults ?? 0) + (e.children ?? 0) + (e.seniors ?? 0) || 2);
+  const title = bestQuote?.title || e.package?.name || e.packageInterest || (e.destination ? `${e.destination.name} trip` : `${e.customer?.name ?? 'Customer'} booking`);
+  const booking = await prisma.$transaction(async (tx) => {
+    const code = await nextBookingCode(tx);
+    const b = await tx.booking.create({
+      data: {
+        code,
+        enquiryId: e.id,
+        quotationId: bestQuote && !quoteInUse ? bestQuote.id : null,
+        customerId: e.customerId!,
+        packageId: e.packageId ?? bestQuote?.packageId ?? null,
+        title,
+        startDate,
+        endDate,
+        paxCount,
+        totalAmount,
+        balanceAmount: totalAmount,
+        status: 'CONFIRMED',
+        paymentStatus: 'UNPAID',
+        consultantId: e.assignedToId ?? userId ?? null,
+      },
+    });
+    await logActivity({ type: 'BOOKING_CREATED', title: `Booking ${b.code} auto-created (${title})`, bookingId: b.id, enquiryId: e.id, customerId: e.customerId, userId: userId ?? null }, tx);
+    return b;
+  });
+  return booking;
+}
+
+/** Backfills missing Booking records for any Enquiry already in BOOKED stage. */
+export async function syncBookedEnquiries() {
+  const missing = await prisma.enquiry.findMany({
+    where: { status: 'BOOKED', deletedAt: null, customerId: { not: null }, bookings: { none: { deletedAt: null } } },
+    select: { id: true, assignedToId: true },
+    take: 50,
+  });
+  for (const e of missing) await ensureBookingForEnquiry(e.id, e.assignedToId);
+}
 
 /** Recomputes paid / refunded / balance / payment status and the customer's lifetime value. */
 export async function recalcBooking(bookingId: string, client: Tx | typeof prisma = prisma) {

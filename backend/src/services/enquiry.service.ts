@@ -480,5 +480,6 @@ export async function changeStatus(
     meta: { from: e.status, to: status, lostReason: extra.lostReason, lostNote: extra.lostNote },
   });
   emitToStaff('enquiry:updated', { id: enquiryId, status });
+  if (status === 'BOOKED') await (await import('./booking.service')).ensureBookingForEnquiry(enquiryId, userId);
   return updated;
 }

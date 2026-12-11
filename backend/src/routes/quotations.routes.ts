@@ -1,3 +1,8 @@
+import crypto from 'crypto';
+import fs from 'fs/promises';
+import path from 'path';
+import zlib from 'zlib';
+import multer from 'multer';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -18,6 +23,80 @@ import { markFirstResponse, renderTemplate, sendEmailToCustomer, sendWhatsAppToC
 
 const r = Router();
 r.use(requirePermission('quotation.read'));
+
+const quoteUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+
+type UploadedQuoteMeta = { docId: string; filename: string; mimeType: string; sizeBytes: number; storagePath: string };
+
+function uploadedMeta(q: { itinerary: unknown }): UploadedQuoteMeta | null {
+  const it = q.itinerary as { uploadedFile?: UploadedQuoteMeta } | null;
+  return it?.uploadedFile?.storagePath ? it.uploadedFile : null;
+}
+
+/** Extracts readable text from plain text, PDF streams, or DOCX/XLSX ZIP XML without extra deps. */
+function extractReadableText(buf: Buffer, filename: string, mimeType: string): string {
+  const ext = path.extname(filename).toLowerCase();
+  if (mimeType.startsWith('text/') || ['.txt', '.csv', '.json', '.md', '.html', '.htm'].includes(ext)) {
+    return buf.toString('utf8').replace(/<[^>]+>/g, ' ');
+  }
+  const chunks: string[] = [];
+  if (ext === '.docx' || ext === '.xlsx' || mimeType.includes('officedocument')) {
+    let off = 0;
+    while (off + 30 < buf.length) {
+      const sig = buf.readUInt32LE(off);
+      if (sig !== 0x04034b50) { off++; continue; }
+      const comp = buf.readUInt16LE(off + 8);
+      const compSize = buf.readUInt32LE(off + 18);
+      const nameLen = buf.readUInt16LE(off + 26);
+      const extraLen = buf.readUInt16LE(off + 28);
+      const dataStart = off + 30 + nameLen + extraLen;
+      const entryName = buf.subarray(off + 30, off + 30 + nameLen).toString('utf8');
+      if (compSize > 0 && dataStart + compSize <= buf.length && /\.(xml|txt)$/i.test(entryName)) {
+        try {
+          const raw = comp === 8 ? zlib.inflateRawSync(buf.subarray(dataStart, dataStart + compSize)) : buf.subarray(dataStart, dataStart + compSize);
+          chunks.push(raw.toString('utf8').replace(/<[^>]+>/g, ' '));
+        } catch { /* skip non-deflated or encrypted entry */ }
+      }
+      off = compSize > 0 ? dataStart + compSize : off + 4;
+    }
+  } else if (ext === '.pdf' || mimeType === 'application/pdf') {
+    const raw = buf.toString('latin1');
+    const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+    let m: RegExpExecArray | null;
+    while ((m = streamRe.exec(raw))) {
+      try {
+        const inflated = zlib.inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1');
+        const textMatches = inflated.match(/\(([^()\\]{2,200})\)/g);
+        if (textMatches) chunks.push(textMatches.map((s) => s.slice(1, -1)).join(' '));
+      } catch {
+        const textMatches = m[1].match(/\(([^()\\]{2,200})\)/g);
+        if (textMatches) chunks.push(textMatches.map((s) => s.slice(1, -1)).join(' '));
+      }
+    }
+  }
+  const combined = (chunks.join(' ') || buf.toString('utf8')).replace(/[^\x20-\x7E\n\r\t\u20B9]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return combined.slice(0, 12_000);
+}
+
+function parseQuotationFile(file: Express.Multer.File) {
+  const baseTitle = path.basename(file.originalname, path.extname(file.originalname)).replace(/[_-]+/g, ' ').trim() || 'Uploaded quotation';
+  const text = extractReadableText(file.buffer, file.originalname, file.mimetype);
+  const labeledMatch = text.match(/(?:grand\s*total|total\s*(?:amount|cost|price|package|payable)?|package\s*(?:cost|price)|net\s*payable|final\s*amount)\s*[:\-]?\s*(?:₹|rs\.?|inr)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i);
+  const currencyMatch = text.match(/(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i);
+  const toNum = (s?: string) => (s ? Number(s.replace(/,/g, '')) : 0);
+  const totalAmount = toNum(labeledMatch?.[1]) || toNum(currencyMatch?.[1]) || 0;
+  const paxMatch = text.match(/(\d{1,2})\s*(?:pax|adults?|persons?|travellers?|guests?)/i);
+  const adults = paxMatch ? Math.max(1, Number(paxMatch[1])) : undefined;
+  return {
+    filename: file.originalname,
+    mimeType: file.mimetype || 'application/octet-stream',
+    sizeBytes: file.size,
+    title: baseTitle,
+    totalAmount: Number.isFinite(totalAmount) ? totalAmount : 0,
+    adults,
+    previewText: text.slice(0, 400),
+  };
+}
 
 const SERVICE = z.enum(['HOTEL', 'TRANSPORT', 'DARSHAN_PASS', 'HELICOPTER', 'GUIDE', 'PERMIT', 'MEALS', 'ACTIVITY', 'GONDOLA', 'HOUSEBOAT', 'FLIGHT', 'TRAIN', 'INSURANCE', 'OTHER']);
 const HOTEL = z.enum(['BUDGET', 'STANDARD', 'DELUXE_3_STAR', 'LUXURY_4_STAR', 'LUXURY_5_STAR', 'SWISS_CAMP', 'HOUSEBOAT']);
@@ -228,6 +307,92 @@ r.get(
   }),
 );
 
+r.post(
+  '/parse-file',
+  requirePermission('quotation.manage'),
+  quoteUpload.single('file'),
+  ah(async (req, res) => {
+    if (!req.file) throw badRequest('Select a quotation file');
+    res.json(parseQuotationFile(req.file));
+  }),
+);
+
+r.post(
+  '/upload',
+  requirePermission('quotation.manage'),
+  quoteUpload.single('file'),
+  ah(async (req, res) => {
+    if (!req.file) throw badRequest('Select a quotation file');
+    const body = z
+      .object({
+        enquiryId: z.string().min(1),
+        title: z.string().trim().max(200).optional(),
+        totalAmount: z.coerce.number().min(0).optional(),
+        adults: z.coerce.number().int().min(1).max(200).optional(),
+        children: z.coerce.number().int().min(0).max(200).optional(),
+        notes: z.string().max(4000).optional(),
+      })
+      .parse(req.body);
+    const enquiry = await assertEnquiryAccess(req, body.enquiryId);
+    const parsed = parseQuotationFile(req.file);
+    const title = body.title || parsed.title;
+    const total = body.totalAmount ?? parsed.totalAmount;
+    const adults = body.adults ?? parsed.adults ?? enquiry.adults ?? enquiry.paxCount ?? 2;
+    const children = body.children ?? enquiry.children ?? 0;
+
+    const dir = path.resolve(env.UPLOAD_DIR, 'quotes');
+    await fs.mkdir(dir, { recursive: true });
+    const ext = path.extname(req.file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '');
+    const storedName = `${crypto.randomUUID()}${ext}`;
+    const storagePath = path.join('quotes', storedName);
+    await fs.writeFile(path.join(dir, storedName), req.file.buffer);
+
+    const q = await prisma.$transaction(async (tx) => {
+      const doc = await tx.document.create({
+        data: {
+          enquiryId: enquiry.id,
+          kind: 'OTHER',
+          name: req.file!.originalname.slice(0, 200),
+          mimeType: req.file!.mimetype || 'application/octet-stream',
+          sizeBytes: req.file!.size,
+          storagePath,
+          encrypted: false,
+          uploadedById: req.user!.id,
+        },
+      });
+      const last = await tx.quotation.findFirst({ where: { enquiryId: enquiry.id }, orderBy: { version: 'desc' } });
+      const version = (last?.version ?? 0) + 1;
+      const code = last ? last.code : await nextQuotationCode(tx);
+      return tx.quotation.create({
+        data: {
+          code,
+          version,
+          enquiryId: enquiry.id,
+          title,
+          travelStart: enquiry.travelDate ?? undefined,
+          adults,
+          children,
+          hotelCategory: enquiry.hotelCategory ?? undefined,
+          departureCity: enquiry.departureCity ?? undefined,
+          subtotalSell: total,
+          taxableAmount: total,
+          gstPct: 0,
+          gstAmount: 0,
+          grandTotal: total,
+          terms: body.notes || undefined,
+          itinerary: { uploadedFile: { docId: doc.id, filename: doc.name, mimeType: doc.mimeType, sizeBytes: doc.sizeBytes, storagePath: doc.storagePath } },
+          approvalStatus: 'NOT_REQUIRED',
+          viewToken: randomToken(24),
+          createdById: req.user!.id,
+          items: { create: [{ type: 'OTHER', description: `${title} (uploaded file)`, quantity: 1, unitCost: 0, unitSell: total, totalCost: 0, totalSell: total, sortOrder: 0 }] },
+        },
+      });
+    });
+    await logActivity({ type: 'QUOTE_CREATED', title: `Quotation ${q.code} v${q.version} uploaded (${req.file.originalname}) – ₹${num(q.grandTotal).toLocaleString('en-IN')}`, enquiryId: enquiry.id, customerId: enquiry.customerId, userId: req.user!.id });
+    res.status(201).json(serialize(q));
+  }),
+);
+
 r.get(
   '/:id',
   ah(async (req, res) => {
@@ -355,9 +520,34 @@ r.post(
 );
 
 r.get(
+  '/:id/file',
+  ah(async (req, res) => {
+    const q = await loadQuote(req, req.params.id);
+    const meta = uploadedMeta(q);
+    if (meta) {
+      const buf = await fs.readFile(path.resolve(env.UPLOAD_DIR, meta.storagePath));
+      res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
+      res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${encodeURIComponent(meta.filename)}"`);
+      return res.send(buf);
+    }
+    const pdf = await quotationPdf(q.id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${pdf.filename}"`);
+    res.send(pdf.buffer);
+  }),
+);
+
+r.get(
   '/:id/pdf',
   ah(async (req, res) => {
     const q = await loadQuote(req, req.params.id);
+    const meta = uploadedMeta(q);
+    if (meta && meta.mimeType === 'application/pdf') {
+      const buf = await fs.readFile(path.resolve(env.UPLOAD_DIR, meta.storagePath));
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${encodeURIComponent(meta.filename)}"`);
+      return res.send(buf);
+    }
     const pdf = await quotationPdf(q.id);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${pdf.filename}"`);
@@ -375,7 +565,9 @@ r.post(
     if (q.approvalStatus === 'REJECTED') throw forbidden('The discount on this quotation was rejected. Revise it first.');
     const customer = q.enquiry.customer;
     if (!customer) throw badRequest('This enquiry has no customer');
-    const pdf = await quotationPdf(q.id);
+    const meta = uploadedMeta(q);
+    const uploadedBuf = meta ? await fs.readFile(path.resolve(env.UPLOAD_DIR, meta.storagePath)) : null;
+    const pdf = uploadedBuf ? null : await quotationPdf(q.id);
     const link = `${env.API_URL}/api/public/quotations/${q.viewToken}`;
     const company = await getSetting('company');
     const tpl = await prisma.messageTemplate.findUnique({ where: { key: 'quotation' } });
@@ -399,8 +591,18 @@ r.post(
       try {
         const r2 =
           ch === 'WHATSAPP'
-            ? await sendWhatsAppToCustomer(customer, text, { userId: req.user!.id, templateName: 'quotation', pdf })
-            : await sendEmailToCustomer(customer, `Your TravelBit quotation – ${q.title} (${q.code} v${q.version})`, text, { userId: req.user!.id, templateName: 'quotation', attachments: [{ filename: pdf.filename, content: pdf.buffer }] });
+            ? await sendWhatsAppToCustomer(customer, text, {
+                userId: req.user!.id,
+                templateName: 'quotation',
+                ...(uploadedBuf && meta
+                  ? { attachment: { buffer: uploadedBuf, mimeType: meta.mimeType, filename: meta.filename, localUrl: `/api/quotations/${q.id}/file`, publicUrl: link } }
+                  : { pdf: pdf! }),
+              })
+            : await sendEmailToCustomer(customer, `Your TravelBit quotation – ${q.title} (${q.code} v${q.version})`, text, {
+                userId: req.user!.id,
+                templateName: 'quotation',
+                attachments: [uploadedBuf && meta ? { filename: meta.filename, content: uploadedBuf } : { filename: pdf!.filename, content: pdf!.buffer }],
+              });
         results[ch] = r2;
         if (r2.sent) sentVia.push(ch);
       } catch (e) {
