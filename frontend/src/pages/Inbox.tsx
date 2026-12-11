@@ -624,8 +624,6 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
     (via === 'MESSENGER' && status?.messenger?.status !== 'CONNECTED') ||
     (via === 'INSTAGRAM' && status?.instagram?.status !== 'CONNECTED');
   // Meta's 24-hour rule for Messenger / Instagram replies, from the customer's last message there.
-  const lastIn = (via === 'MESSENGER' || via === 'INSTAGRAM') ? [...data.messages].reverse().find((m: any) => m.channel === via && m.direction === 'INBOUND') : null;
-  const windowClosed = !!lastIn && Date.now() - new Date(lastIn.createdAt).getTime() > 24 * 3_600_000;
   const tpls = (templates.data ?? []).filter((t) => t.channel === (via === 'MESSENGER' || via === 'INSTAGRAM' ? 'WHATSAPP' : via));
   const disabledReason = (k: ReplyVia) =>
     (k === 'WHATSAPP' || k === 'CALL') && !phone ? 'No phone number saved' : k === 'EMAIL' && !c.email ? 'No email address saved' : null;
@@ -729,9 +727,6 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
                 ? 'Email offline: the email is saved and opens your email app to send.'
                 : `${via === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} is not connected: the reply is saved and you get a link to the Meta inbox to send it.`}
           </div>
-        )}
-        {windowClosed && !offline && (
-          <div className="text-[11px] text-amber-700">More than 24 hours since their last message: Meta will likely refuse this reply. Use WhatsApp, email or phone instead.</div>
         )}
         {via === 'CALL' && (
           <div className="flex flex-wrap gap-1">
