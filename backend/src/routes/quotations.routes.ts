@@ -150,16 +150,30 @@ r.get(
 );
 
 /** Starting point for the builder: from a package (itinerary, inclusions, per-person price) or blank. */
+function parseTravelDate(text?: string | null): Date | null {
+  if (!text) return null;
+  const d = new Date(text);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+}
+
 r.get(
   '/prefill',
   ah(async (req, res) => {
     const enquiry = await assertEnquiryAccess(req, String(req.query.enquiryId));
     const packageId = (req.query.packageId as string) || enquiry.packageId;
     const qs = await getSetting('quotation');
-    const adults = enquiry.adults || enquiry.paxCount || 2;
+    const adults = (enquiry.adults || 0) + (enquiry.seniors || 0) || enquiry.paxCount || 2;
     const children = enquiry.children || 0;
+    const travelStart = enquiry.travelDate ?? parseTravelDate(enquiry.travelDateText);
     if (!packageId) {
-      return res.json({ title: enquiry.packageInterest || 'Custom holiday', adults, children, itinerary: [], inclusions: [], exclusions: [], items: [], paymentTerms: qs.paymentTerms, terms: qs.terms, departureCity: enquiry.departureCity, hotelCategory: enquiry.hotelCategory });
+      const dest = enquiry.destinationId ? await prisma.destination.findUnique({ where: { id: enquiry.destinationId }, select: { name: true } }) : null;
+      const title = enquiry.packageInterest || (dest ? `${dest.name} holiday package` : 'Custom holiday');
+      const budget = num(enquiry.budget);
+      const desc = [title, enquiry.departureCity, enquiry.hotelCategory].filter(Boolean).join(' · ');
+      const items = budget > 0 ? [{ type: 'OTHER', description: desc, quantity: 1, unitCost: 0, unitSell: budget }] : [];
+      const priceNote = [dest?.name, enquiry.travelDateText, enquiry.hotelCategory, enquiry.departureCity, budget > 0 ? `Budget ₹${budget.toLocaleString('en-IN')}` : null].filter(Boolean).join(' · ') || undefined;
+      return res.json({ title, travelStart, adults, children, itinerary: [], inclusions: [], exclusions: [], items, paymentTerms: qs.paymentTerms, terms: qs.terms, departureCity: enquiry.departureCity, hotelCategory: enquiry.hotelCategory, priceNote });
     }
     const p = await prisma.package.findUnique({
       where: { id: packageId },
@@ -176,6 +190,7 @@ r.get(
     res.json({
       packageId: p.id,
       title: p.name,
+      travelStart,
       adults,
       children,
       departureCity: enquiry.departureCity,

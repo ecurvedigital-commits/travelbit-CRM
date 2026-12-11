@@ -728,6 +728,7 @@ function AgentsTab({ e }: { e: any }) {
 
 function EditRequirement({ e, onClose }: { e: any; onClose: () => void }) {
   const qc = useQueryClient();
+  const nav = useNavigate();
   const toast = useToast();
   const { data: lookups } = useLookups();
   const [v, setV] = useState({
@@ -749,27 +750,32 @@ function EditRequirement({ e, onClose }: { e: any; onClose: () => void }) {
   const pkgs = useQuery<any[]>({ queryKey: ['packages', 'dest', v.destinationId], queryFn: () => api.get(`/catalogue/packages?active=true${v.destinationId ? `&destinationId=${v.destinationId}` : ''}`), enabled: !!lookups });
   const num = (x: unknown) => (x === '' || x === null ? undefined : Number(x));
   const save = useMutation({
-    mutationFn: () =>
-      api.patch(`/enquiries/${e.id}`, {
-        destinationId: v.destinationId || undefined,
-        packageId: v.packageId || undefined,
-        packageInterest: v.packageInterest || undefined,
-        travelDateText: v.travelDateText,
-        groupSize: v.groupSize || undefined,
-        paxCount: num(v.paxCount),
-        adults: num(v.adults),
-        children: num(v.children),
-        seniors: num(v.seniors),
-        departureCity: v.departureCity || undefined,
-        hotelCategory: v.hotelCategory || undefined,
-        budget: num(v.budget),
-        specialRequirements: v.specialRequirements || undefined,
-        priority: v.priority,
-      }),
-    onSuccess: () => {
+    mutationFn: (goQuote?: boolean) =>
+      api
+        .patch(`/enquiries/${e.id}`, {
+          destinationId: v.destinationId || undefined,
+          packageId: v.packageId || undefined,
+          packageInterest: v.packageInterest || undefined,
+          travelDateText: v.travelDateText,
+          groupSize: v.groupSize || undefined,
+          paxCount: num(v.paxCount),
+          adults: num(v.adults),
+          children: num(v.children),
+          seniors: num(v.seniors),
+          departureCity: v.departureCity || undefined,
+          hotelCategory: v.hotelCategory || undefined,
+          budget: num(v.budget),
+          specialRequirements: v.specialRequirements || undefined,
+          priority: v.priority,
+        })
+        .then(() => !!goQuote),
+    onSuccess: (goQuote) => {
       toast.success('Requirement updated');
       qc.invalidateQueries({ queryKey: ['enquiry', e.id] });
+      qc.invalidateQueries({ queryKey: ['prefill', e.id] });
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
       onClose();
+      if (goQuote) nav(`/quotations/new?enquiry=${e.id}`);
     },
     onError: toast.error,
   });
@@ -785,8 +791,11 @@ function EditRequirement({ e, onClose }: { e: any; onClose: () => void }) {
           <button className="btn-ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate()}>
+          <button className="btn-outline" disabled={save.isPending} onClick={() => save.mutate(false)}>
             Save
+          </button>
+          <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(true)}>
+            Save &amp; Create Quotation
           </button>
         </>
       }
