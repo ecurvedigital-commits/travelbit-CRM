@@ -36,11 +36,18 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) return;
     const s = io({ path: '/socket.io', auth: (cb) => cb({ token: getAccessToken() }), transports: ['websocket', 'polling'] });
+    s.on('connect', () => {
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['inbox'] });
+      qc.invalidateQueries({ queryKey: ['pipeline'] });
+      qc.invalidateQueries({ queryKey: ['sidebar', 'channels'] });
+    });
     s.on('connect_error', async (err) => {
       if (err.message === 'unauthorized' && (await refreshSession())) s.connect();
     });
     s.on('enquiry:new', (payload?: Omit<LeadPopup, 'key'>) => {
       qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['inbox'] });
       qc.invalidateQueries({ queryKey: ['pipeline'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
       qc.invalidateQueries({ queryKey: ['sidebar', 'channels'] });
@@ -53,10 +60,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     s.on('enquiry:updated', () => {
       qc.invalidateQueries({ queryKey: ['pipeline'] });
       qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['inbox'] });
     });
     s.on('inbox:message', () => {
       qc.invalidateQueries({ queryKey: ['inbox'] });
       qc.invalidateQueries({ queryKey: ['enquiry'] });
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['sidebar', 'channels'] });
     });
     s.on('notification', (payload?: { title?: string }) => {
       qc.invalidateQueries({ queryKey: ['notifications'] });

@@ -21,6 +21,7 @@ import { syncImapEmails } from '../integrations/emailSync';
 import { getSetting } from '../lib/settings';
 import { exportText, parseWhatsAppExport, partnerFromFilename, phoneLike } from '../services/waImport';
 import { getConversation } from '../services/messaging.service';
+import { emitToStaff } from '../lib/socket';
 
 const r = Router();
 r.use(requirePermission('inbox.use'));
@@ -379,7 +380,7 @@ r.post(
       });
     }
     const code = await nextEnquiryCode();
-    await prisma.enquiry.create({
+    const enq = await prisma.enquiry.create({
       data: {
         code,
         customerId: customer.id,
@@ -392,6 +393,17 @@ r.post(
     const noteText = req.body.note?.trim() || `Inbound phone lead${req.body.packageInterest ? ` – ${req.body.packageInterest.trim()}` : ''}`;
     await logCallOrNote(customer.id, 'CALL', noteText, req.user!.id);
     await markFirstResponse(customer.id);
+    emitToStaff('enquiry:new', {
+      id: enq.id,
+      code: enq.code,
+      customerName: customer.name,
+      phone: customer.phone,
+      packageInterest: enq.packageInterest,
+      source: enq.source,
+      formName: 'Phone Lead',
+      createdAt: enq.createdAt,
+    });
+    emitToStaff('inbox:message', { customerName: customer.name, preview: noteText.slice(0, 80) });
     res.json({ ok: true, customerId: customer.id, code });
   }),
 );

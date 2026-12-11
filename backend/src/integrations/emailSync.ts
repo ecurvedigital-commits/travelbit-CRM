@@ -13,6 +13,7 @@ import { logger } from '../lib/logger';
 import { getCredentials } from './registry';
 import { getConversation } from '../services/messaging.service';
 import { handleInboundEmail } from '../services/enquiry.service';
+import { emitToStaff } from '../lib/socket';
 
 interface SmtpConfig {
   host: string;
@@ -211,8 +212,11 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
     },
   });
   if (createdAt > conv.lastMessageAt) {
-    await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: createdAt } });
+    await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: createdAt, unreadCount: { increment: 1 } } });
+  } else {
+    await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 } } });
   }
+  emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: (text || subject).slice(0, 80) });
   return createdEnquiry ? 'lead' : 'message';
 }
 

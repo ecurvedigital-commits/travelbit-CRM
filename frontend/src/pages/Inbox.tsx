@@ -61,7 +61,7 @@ function Workspace({ customerId }: { customerId?: string }) {
   const contacts = useQuery<any>({
     queryKey: ['inbox', 'contacts', tab.key, query, unread, accountFilter],
     queryFn: () => api.get(`/inbox/contacts${qs({ tab: tab.key, q: query, unread: unread ? 'true' : '', account: accountFilter })}`),
-    refetchInterval: 30_000,
+    refetchInterval: 10_000,
     placeholderData: (p: any) => p,
   });
   const sync = useMutation({
@@ -556,7 +556,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
   const toast = useToast();
   const qc = useQueryClient();
   const end = useRef<HTMLDivElement>(null);
-  const { data, isLoading, error } = useQuery<any>({ queryKey: ['inbox', 'thread', 'customer', customerId], queryFn: () => api.get(`/inbox/customers/${customerId}/thread`), refetchInterval: 20_000 });
+  const { data, isLoading, error } = useQuery<any>({ queryKey: ['inbox', 'thread', 'customer', customerId], queryFn: () => api.get(`/inbox/customers/${customerId}/thread`), refetchInterval: 5_000 });
   const templates = useQuery<any[]>({ queryKey: ['templates'], queryFn: () => api.get('/inbox/templates') });
   const c = data?.customer;
   const [via, setVia] = useState<ReplyVia>(tab.reply);

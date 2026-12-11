@@ -4,6 +4,8 @@ import { getCredentials } from './registry';
 import { normaliseSubmission } from '../services/formMapping';
 import { createEnquiryFromSubmission, handleInboundSocial } from '../services/enquiry.service';
 import { getConversation } from '../services/messaging.service';
+import { emitToStaff } from '../lib/socket';
+import { logger } from '../lib/logger';
 
 interface GraphLead {
   id: string;
@@ -120,6 +122,7 @@ export async function syncSocialConversations(platform: 'messenger' | 'instagram
     const conv = await getConversation(customer.id, channel, senderId);
 
     let latestAt = conv.lastMessageAt;
+    let newForConv = 0;
     for (const m of msgs) {
       if (!m.id) continue;
       const outbound = m.from?.id ? ownIds.has(m.from.id) : false;
@@ -157,9 +160,14 @@ export async function syncSocialConversations(platform: 'messenger' | 'instagram
           },
         });
         msgCount++;
+        if (!outbound) newForConv++;
       }
     }
-    await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: latestAt } });
+    await prisma.conversation.update({
+      where: { id: conv.id },
+      data: { lastMessageAt: latestAt, ...(newForConv ? { unreadCount: { increment: newForConv } } : {}) },
+    });
+    if (newForConv) emitToStaff('inbox:message', { conversationId: conv.id, customerName: profile.name, preview: preview.slice(0, 80) });
     convCount++;
   }
   return { conversations: convCount, messages: msgCount };
@@ -205,5 +213,23 @@ export async function syncInstagram(): Promise<{ ok: boolean; detail: string }> 
     return { ok: true, detail: `Instagram: ${c.messages} DM messages across ${c.conversations} chats.` };
   } catch (e) {
     return { ok: false, detail: explain(e, 'Instagram not synced') };
+  }
+}
+
+/**
+ * Background safety-net poller for Lead Ads, Messenger, and Instagram so new leads/DMs
+ * appear automatically without clicking "Sync old data" even if a Meta webhook was delayed.
+ */
+export async function pollMetaInboxes() {
+  const [fb, ig] = await Promise.all([
+    getCredentials('meta_leads').catch(() => null),
+    getCredentials('instagram').catch(() => null),
+  ]);
+  if (fb?.status === 'CONNECTED') {
+    await syncMetaLeads().catch((err) => logger.debug({ err }, 'background meta leads poll skipped'));
+    await syncSocialConversations('messenger').catch((err) => logger.debug({ err }, 'background messenger poll skipped'));
+  }
+  if (ig?.status === 'CONNECTED') {
+    await syncSocialConversations('instagram').catch((err) => logger.debug({ err }, 'background instagram poll skipped'));
   }
 }

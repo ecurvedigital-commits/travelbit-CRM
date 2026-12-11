@@ -46,7 +46,7 @@ export default function Enquiries() {
     setSelected([]);
   };
   const query = qs({ ...filters, page, pageSize: 25 });
-  const { data, isLoading, error } = useQuery<any>({ queryKey: ['enquiries', query], queryFn: () => api.get(`/enquiries${query}`), placeholderData: (p: any) => p });
+  const { data, isLoading, error } = useQuery<any>({ queryKey: ['enquiries', query], queryFn: () => api.get(`/enquiries${query}`), refetchInterval: 10_000, placeholderData: (p: any) => p });
   const saved = useQuery<any[]>({ queryKey: ['saved-filters'], queryFn: () => api.get('/enquiries/saved-filters') });
 
   const bulk = useMutation({
