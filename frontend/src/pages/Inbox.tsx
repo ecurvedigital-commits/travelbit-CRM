@@ -613,6 +613,12 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
     onError: toast.error,
   });
 
+  const delMsg = useMutation({
+    mutationFn: (id: string) => api.del(`/inbox/messages/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['inbox'] }),
+    onError: toast.error,
+  });
+
   if (isLoading) return <Loading />;
   if (error || !c) return <ErrorBox error={error} />;
 
@@ -623,12 +629,6 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
     (via === 'EMAIL' && status?.email?.status !== 'CONNECTED') ||
     (via === 'MESSENGER' && status?.messenger?.status !== 'CONNECTED') ||
     (via === 'INSTAGRAM' && status?.instagram?.status !== 'CONNECTED');
-  // Meta's 24-hour rule for Messenger / Instagram replies, from the customer's last message there.
-  const delMsg = useMutation({
-    mutationFn: (id: string) => api.del(`/inbox/messages/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['inbox'] }),
-    onError: toast.error,
-  });
   const tpls = (templates.data ?? []).filter((t) => t.channel === (via === 'MESSENGER' || via === 'INSTAGRAM' ? 'WHATSAPP' : via));
   const disabledReason = (k: ReplyVia) =>
     (k === 'WHATSAPP' || k === 'CALL') && !phone ? 'No phone number saved' : k === 'EMAIL' && !c.email ? 'No email address saved' : null;
