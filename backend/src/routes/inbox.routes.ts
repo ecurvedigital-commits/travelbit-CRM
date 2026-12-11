@@ -486,4 +486,19 @@ r.post(
   }),
 );
 
+r.delete(
+  '/messages/:id',
+  requirePermission('inbox.use'),
+  ah(async (req, res) => {
+    const msg = await prisma.message.findUnique({ where: { id: req.params.id }, include: { conversation: { select: { id: true, customerId: true } } } });
+    if (!msg) throw notFound('Message');
+    const visible = await prisma.customer.count({ where: { id: msg.conversation.customerId, ...customerScope(req) } });
+    if (!visible) throw notFound('Message');
+    await prisma.message.delete({ where: { id: msg.id } });
+    const latest = await prisma.message.findFirst({ where: { conversationId: msg.conversation.id }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+    if (latest) await prisma.conversation.update({ where: { id: msg.conversation.id }, data: { lastMessageAt: latest.createdAt } });
+    res.json({ ok: true });
+  }),
+);
+
 export default r;

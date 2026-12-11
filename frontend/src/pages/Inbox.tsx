@@ -624,6 +624,11 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
     (via === 'MESSENGER' && status?.messenger?.status !== 'CONNECTED') ||
     (via === 'INSTAGRAM' && status?.instagram?.status !== 'CONNECTED');
   // Meta's 24-hour rule for Messenger / Instagram replies, from the customer's last message there.
+  const delMsg = useMutation({
+    mutationFn: (id: string) => api.del(`/inbox/messages/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['inbox'] }),
+    onError: toast.error,
+  });
   const tpls = (templates.data ?? []).filter((t) => t.channel === (via === 'MESSENGER' || via === 'INSTAGRAM' ? 'WHATSAPP' : via));
   const disabledReason = (k: ReplyVia) =>
     (k === 'WHATSAPP' || k === 'CALL') && !phone ? 'No phone number saved' : k === 'EMAIL' && !c.email ? 'No email address saved' : null;
@@ -672,7 +677,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
 
       <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto bg-[#F4F1EA] p-4 dark:bg-navy-900">
         {data.messages.length ? (
-          data.messages.map((m: any) => <Bubble key={m.id} m={m} />)
+          data.messages.map((m: any) => <Bubble key={m.id} m={m} onDelete={(id) => delMsg.mutate(id)} />)
         ) : (
           <Empty title={`No messages with ${c.name.split(' ')[0]} yet`} hint="Start the conversation below. Everything you send or log is saved here for the whole team." />
         )}

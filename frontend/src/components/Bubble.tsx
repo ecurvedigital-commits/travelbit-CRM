@@ -69,7 +69,7 @@ function AttachmentPreview({ att }: { att: AttachmentItem }) {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export function Bubble({ m }: { m: any }) {
+export function Bubble({ m, onDelete }: { m: any; onDelete?: (id: string) => void }) {
   const rawAtts: AttachmentItem[] = Array.isArray(m.meta?.attachments)
     ? m.meta.attachments.filter((a: any) => a && typeof a === 'object' && typeof a.url === 'string')
     : [];
@@ -125,13 +125,21 @@ export function Bubble({ m }: { m: any }) {
           {dateTime(m.createdAt)}
           {out && !isCall && <StatusPill status={m.status} />}
         </div>
-        {m.status === 'NOT_SENT' && (
-          <div className="mt-1 text-[11px] text-amber-800">
-            Not delivered automatically{m.error ? ` – ${m.error}` : ''}.{' '}
+        {(m.status === 'NOT_SENT' || m.status === 'FAILED') && (
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-amber-800">
+            <span>
+              {m.status === 'FAILED' ? 'Delivery failed' : 'Not delivered automatically'}
+              {m.error ? ` – ${m.error}` : ''}.
+            </span>
             {m.fallbackUrl && (
               <a href={m.fallbackUrl} target="_blank" rel="noreferrer" className="font-semibold underline">
                 Send manually
               </a>
+            )}
+            {onDelete && (
+              <button type="button" onClick={() => onDelete(m.id)} className="font-semibold text-red-700 underline hover:text-red-900">
+                Remove
+              </button>
             )}
           </div>
         )}
