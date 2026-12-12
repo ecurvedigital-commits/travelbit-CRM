@@ -16,7 +16,7 @@ import { env } from '../config/env';
 import { normalizePhone } from '../lib/phone';
 import { nextEnquiryCode } from '../lib/codes';
 import { getCredentials } from '../integrations/registry';
-import { syncFacebook, syncInstagram } from '../integrations/metaSync';
+import { syncFacebook, syncInstagram, runSyncWithTimeout } from '../integrations/metaSync';
 import { syncImapEmails } from '../integrations/emailSync';
 import { getSetting } from '../lib/settings';
 import { exportText, parseWhatsAppExport, partnerFromFilename, phoneLike } from '../services/waImport';
@@ -340,20 +340,24 @@ r.post(
   ah(async (req, res) => {
     const { channel, account } = req.body as { channel: 'gmail' | 'facebook' | 'instagram' | 'whatsapp'; account?: 'whatsapp' | 'whatsapp2' | 'smtp' | 'gmail' };
     if (channel === 'gmail') {
-      const targets: ('smtp' | 'gmail')[] = account === 'smtp' || account === 'gmail' ? [account] : ['smtp', 'gmail'];
-      const results: Awaited<ReturnType<typeof syncImapEmails>>[] = [];
-      for (const t of targets) {
-        const c = await getCredentials(t);
-        if (c?.status === 'CONNECTED') results.push(await syncImapEmails(t));
-      }
-      if (!results.length) throw badRequest('No connected email account to sync. Connect Email account 1 or 2 in Settings → Integrations first.');
-      const imported = results.reduce((s, r) => s + r.imported, 0);
-      const fetched = results.reduce((s, r) => s + r.fetched, 0);
-      const leads = results.reduce((s, r) => s + r.newLeads, 0);
-      return res.json({ ok: true, detail: fetched ? `Synced ${imported} emails (${leads} new leads) from ${fetched} new inbox messages.` : 'No new emails since the last sync.' });
+      return res.json(
+        await runSyncWithTimeout(async () => {
+          const targets: ('smtp' | 'gmail')[] = account === 'smtp' || account === 'gmail' ? [account] : ['smtp', 'gmail'];
+          const results: Awaited<ReturnType<typeof syncImapEmails>>[] = [];
+          for (const t of targets) {
+            const c = await getCredentials(t);
+            if (c?.status === 'CONNECTED') results.push(await syncImapEmails(t));
+          }
+          if (!results.length) throw badRequest('No connected email account to sync. Connect Email account 1 or 2 in Settings → Integrations first.');
+          const imported = results.reduce((s, r) => s + r.imported, 0);
+          const fetched = results.reduce((s, r) => s + r.fetched, 0);
+          const leads = results.reduce((s, r) => s + r.newLeads, 0);
+          return { ok: true, detail: fetched ? `Synced ${imported} emails (${leads} new leads) from ${fetched} new inbox messages.` : 'No new emails since the last sync.' };
+        }),
+      );
     }
-    if (channel === 'facebook') return res.json(await syncFacebook());
-    if (channel === 'instagram') return res.json(await syncInstagram());
+    if (channel === 'facebook') return res.json(await runSyncWithTimeout(syncFacebook));
+    if (channel === 'instagram') return res.json(await runSyncWithTimeout(syncInstagram));
     return res.json({
       ok: false,
       detail: 'WhatsApp Cloud API does not expose pre-webhook chat history via REST. All new messages & leads arrive live once your Meta webhook is connected.',

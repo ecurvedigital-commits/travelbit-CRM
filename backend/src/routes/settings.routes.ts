@@ -19,7 +19,7 @@ import { PROVIDERS, PROVIDER_FIELDS, getCredentials, publicView, saveCredentials
 import { verifyWhatsApp } from '../integrations/whatsapp';
 import { verifySmtp } from '../integrations/email';
 import { verifyInstagram, verifyMetaApp, verifyPage } from '../integrations/meta';
-import { syncFacebook, syncInstagram } from '../integrations/metaSync';
+import { syncFacebook, syncInstagram, runSyncWithTimeout } from '../integrations/metaSync';
 import { syncImapEmails } from '../integrations/emailSync';
 import { retryWebhook } from './webhooks.routes';
 import { connectCoexistence, embeddedSignupConfig } from '../integrations/coexistence';
@@ -341,7 +341,7 @@ r.post(
   ah(async (req, res) => {
     const provider = req.params.provider as Provider;
     if (provider === 'meta_leads' || provider === 'instagram') {
-      const result = provider === 'meta_leads' ? await syncFacebook() : await syncInstagram();
+      const result = await runSyncWithTimeout(provider === 'meta_leads' ? syncFacebook : syncInstagram);
       await audit(req, 'INTEGRATION_SYNCED', 'Integration', provider, result);
       return res.json(result);
     }

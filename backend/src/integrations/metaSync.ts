@@ -44,17 +44,27 @@ export async function syncMetaLeads(): Promise<{ forms: number; imported: number
   const page = await pageConfig();
   if (!page?.pageId) throw new Error('Facebook Page not configured');
 
-  const formsRes = await graphWithPage<{ data?: { id: string; name?: string }[] }>(`/${page.pageId}/leadgen_forms?fields=id,name&limit=25`, 30_000);
+  const formsRes = await graphWithPage<{ data?: { id: string; name?: string }[] }>(`/${page.pageId}/leadgen_forms?fields=id,name&limit=25`, 15_000);
   const forms = formsRes.data ?? [];
   let imported = 0;
   let skipped = 0;
 
-  for (const form of forms) {
-    const leadsRes = await graphWithPage<{ data?: GraphLead[] }>(
-      `/${form.id}/leads?fields=id,created_time,field_data,campaign_name,ad_name,platform&limit=50`,
-      30_000,
+  const formLeads: { form: { id: string; name?: string }; leads: GraphLead[] }[] = [];
+  for (let i = 0; i < forms.length; i += 5) {
+    const batch = forms.slice(i, i + 5);
+    const settled = await Promise.allSettled(
+      batch.map((form) =>
+        graphWithPage<{ data?: GraphLead[] }>(
+          `/${form.id}/leads?fields=id,created_time,field_data,campaign_name,ad_name,platform&limit=50`,
+          15_000,
+        ).then((r) => ({ form, leads: r.data ?? [] })),
+      ),
     );
-    for (const lead of leadsRes.data ?? []) {
+    for (const s of settled) if (s.status === 'fulfilled') formLeads.push(s.value);
+  }
+
+  for (const { form, leads } of formLeads) {
+    for (const lead of leads) {
       const exists = await prisma.webhookEvent.findUnique({ where: { provider_eventId: { provider: 'meta_leads', eventId: lead.id } } });
       if (exists) {
         skipped++;
@@ -86,24 +96,55 @@ export async function syncMetaLeads(): Promise<{ forms: number; imported: number
 }
 
 /** Pulls recent historical Messenger or Instagram DM conversations into the CRM Inbox. */
-export async function syncSocialConversations(platform: 'messenger' | 'instagram'): Promise<{ conversations: number; messages: number }> {
+export async function syncSocialConversations(
+  platform: 'messenger' | 'instagram',
+  opts: { onlyUpdated?: boolean } = {},
+): Promise<{ conversations: number; messages: number }> {
   const page = await pageConfig();
   if (!page?.pageId) throw new Error('Facebook Page not configured');
   const igCfg = platform === 'instagram' ? (await getCredentials<InstagramConfig>('instagram'))?.config : null;
   const ownIds = new Set([page.pageId, ...(igCfg?.igAccountId ? [igCfg.igAccountId] : [])]);
   const channel = platform === 'instagram' ? 'INSTAGRAM' : 'MESSENGER';
 
-  // Meta is slow on conversation history: list the chats first (light call), then fetch
-  // each chat's recent messages separately, so no single request runs into the timeout.
-  const list = await graphWithPage<{ data?: GraphConversation[] }>(`/${page.pageId}/conversations?platform=${platform}&fields=id,updated_time,participants&limit=20`, 45_000);
+  const list = await graphWithPage<{ data?: GraphConversation[] }>(
+    `/${page.pageId}/conversations?platform=${platform}&fields=id,updated_time,participants&limit=20`,
+    15_000,
+  );
+  let candidates = list.data ?? [];
+
+  // In background polling, skip conversations whose updated_time hasn't moved past our stored lastMessageAt.
+  if (opts.onlyUpdated && candidates.length) {
+    const senderIds = candidates
+      .map((gc) => gc.participants?.data?.find((p) => p.id && !ownIds.has(p.id))?.id)
+      .filter((id): id is string => !!id);
+    const existing = senderIds.length
+      ? await prisma.conversation.findMany({
+          where: { channel, externalId: { in: senderIds } },
+          select: { externalId: true, lastMessageAt: true },
+        })
+      : [];
+    const lastByExt = new Map(existing.map((c) => [c.externalId, c.lastMessageAt.getTime()]));
+    candidates = candidates.filter((gc) => {
+      const sid = gc.participants?.data?.find((p) => p.id && !ownIds.has(p.id))?.id;
+      const lastMs = sid ? lastByExt.get(sid) : undefined;
+      if (!lastMs || !gc.updated_time) return true;
+      const updMs = new Date(gc.updated_time).getTime();
+      return Number.isNaN(updMs) || updMs > lastMs + 5_000;
+    });
+  }
+
   const res: { data: GraphConversation[] } = { data: [] };
-  for (const gc of list.data ?? []) {
-    try {
-      const m = await graphWithPage<{ data?: GraphMessage[] }>(`/${gc.id}/messages?fields=id,message,from,created_time,attachments{mime_type,name,file_url,image_data,video_data}&limit=20`, 30_000);
-      res.data.push({ ...gc, messages: { data: m.data ?? [] } });
-    } catch {
-      // one slow or inaccessible chat must not stop the rest
-    }
+  for (let i = 0; i < candidates.length; i += 5) {
+    const batch = candidates.slice(i, i + 5);
+    const settled = await Promise.allSettled(
+      batch.map((gc) =>
+        graphWithPage<{ data?: GraphMessage[] }>(
+          `/${gc.id}/messages?fields=id,message,from,created_time,attachments{mime_type,name,file_url,image_data,video_data}&limit=20`,
+          12_000,
+        ).then((m) => ({ ...gc, messages: { data: m.data ?? [] } })),
+      ),
+    );
+    for (const s of settled) if (s.status === 'fulfilled') res.data.push(s.value);
   }
 
   let convCount = 0;
@@ -227,9 +268,35 @@ export async function pollMetaInboxes() {
   ]);
   if (fb?.status === 'CONNECTED') {
     await syncMetaLeads().catch((err) => logger.debug({ err }, 'background meta leads poll skipped'));
-    await syncSocialConversations('messenger').catch((err) => logger.debug({ err }, 'background messenger poll skipped'));
+    await syncSocialConversations('messenger', { onlyUpdated: true }).catch((err) => logger.debug({ err }, 'background messenger poll skipped'));
   }
   if (ig?.status === 'CONNECTED') {
-    await syncSocialConversations('instagram').catch((err) => logger.debug({ err }, 'background instagram poll skipped'));
+    await syncSocialConversations('instagram', { onlyUpdated: true }).catch((err) => logger.debug({ err }, 'background instagram poll skipped'));
+  }
+}
+
+/**
+ * Waits up to `waitMs` for a sync task so HTTP requests never hit reverse-proxy 504 timeouts;
+ * if it is still running, lets it finish in the background and push live Socket.IO updates.
+ */
+export async function runSyncWithTimeout<T extends { ok: boolean; detail: string }>(
+  fn: () => Promise<T>,
+  fallbackDetail = 'Sync started in the background — new leads and messages will appear automatically.',
+  waitMs = 12_000,
+): Promise<T | { ok: boolean; detail: string }> {
+  let timer: NodeJS.Timeout | undefined;
+  const work = fn().catch((err) => {
+    logger.warn({ err }, 'background sync failed');
+    return { ok: false, detail: (err as Error).message || 'Sync failed' };
+  });
+  try {
+    return await Promise.race([
+      work,
+      new Promise<{ ok: boolean; detail: string }>((resolve) => {
+        timer = setTimeout(() => resolve({ ok: true, detail: fallbackDetail }), waitMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
