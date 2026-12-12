@@ -18,6 +18,7 @@ export default function Quotations() {
   const [tab, setTab] = useState<T>('all');
   const [addOpen, setAddOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadEnquiryId, setUploadEnquiryId] = useState<string | undefined>(undefined);
   const [enquiryId, setEnquiryId] = useState('');
   const toast = useToast();
   const enquiries = useQuery<{ items: any[] }>({
@@ -45,7 +46,13 @@ export default function Quotations() {
         actions={
           can('quotation.manage') && (
             <div className="flex items-center gap-2">
-              <button className="btn-primary btn-sm" onClick={() => setUploadOpen(true)}>
+              <button
+                className="btn-primary btn-sm"
+                onClick={() => {
+                  setUploadEnquiryId(undefined);
+                  setUploadOpen(true);
+                }}
+              >
                 <Upload className="h-4 w-4" /> Upload quotation
               </button>
               <button className="btn-outline btn-sm" onClick={() => setAddOpen(true)}>
@@ -154,10 +161,22 @@ export default function Quotations() {
                           <td className="max-w-[260px] truncate">{e.package?.name ?? e.packageInterest ?? e.destination?.name ?? '—'}</td>
                           <td className="text-right font-semibold">{e.budget ? inr(e.budget) : '—'}</td>
                           <td className="text-xs">{e.assignedTo?.name ?? 'Unassigned'}</td>
-                          <td className="text-right">
-                            <Link to={`/quotations/new?enquiry=${e.id}`} className="btn-primary btn-sm">
-                              Build quotation
-                            </Link>
+                          <td className="whitespace-nowrap text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                className="btn-outline btn-sm"
+                                onClick={() => {
+                                  setUploadEnquiryId(e.id);
+                                  setUploadOpen(true);
+                                }}
+                              >
+                                <Upload className="h-3.5 w-3.5" /> Upload
+                              </button>
+                              <Link to={`/quotations/new?enquiry=${e.id}`} className="btn-primary btn-sm">
+                                Build quotation
+                              </Link>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -169,7 +188,14 @@ export default function Quotations() {
           </div>
         )}
       </Card>
-      <UploadQuotationModal open={uploadOpen} onClose={() => setUploadOpen(false)} />
+      <UploadQuotationModal
+        open={uploadOpen}
+        onClose={() => {
+          setUploadOpen(false);
+          setUploadEnquiryId(undefined);
+        }}
+        fixedEnquiryId={uploadEnquiryId}
+      />
       <Modal
         open={addOpen}
         onClose={() => setAddOpen(false)}

@@ -19,6 +19,7 @@ import { num, serialize } from '../lib/money';
 import { quotationPdf } from '../pdf/documents';
 import { env } from '../config/env';
 import { changeStatus } from '../services/enquiry.service';
+import { backfillQuoteSentQuotations } from '../services/quotation.service';
 import { markFirstResponse, renderTemplate, sendEmailToCustomer, sendWhatsAppToCustomer } from '../services/messaging.service';
 
 const r = Router();
@@ -217,6 +218,7 @@ async function loadQuote(req: import('express').Request, id: string) {
 r.get(
   '/',
   ah(async (req, res) => {
+    if (!req.query.enquiryId) await backfillQuoteSentQuotations(req.user!.id);
     const where = { deletedAt: null, enquiry: enquiryScope(req), ...(req.query.enquiryId ? { enquiryId: String(req.query.enquiryId) } : {}), ...(req.query.status ? { status: String(req.query.status) as never } : {}), ...(req.query.approval ? { approvalStatus: String(req.query.approval) as never } : {}) };
     const items = await prisma.quotation.findMany({
       where,
