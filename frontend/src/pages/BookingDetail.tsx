@@ -14,7 +14,13 @@ import { date, dateTime, humanize, inr, inr2, isoDate, localDateTimeInput, telLi
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Tab = 'services' | 'payments' | 'travellers' | 'documents' | 'timeline';
-const NEXT: Record<string, string[]> = { CONFIRMED: ['VOUCHERED', 'ON_TRIP'], VOUCHERED: ['ON_TRIP', 'CONFIRMED'], ON_TRIP: ['COMPLETED'] };
+const BOOKING_STAGES = ['CONFIRMED', 'VOUCHERED', 'ON_TRIP', 'COMPLETED'] as const;
+const NEXT: Record<string, string[]> = {
+  CONFIRMED: ['VOUCHERED', 'ON_TRIP'],
+  VOUCHERED: ['ON_TRIP', 'CONFIRMED'],
+  ON_TRIP: ['COMPLETED', 'VOUCHERED'],
+  COMPLETED: ['ON_TRIP', 'CONFIRMED'],
+};
 
 export default function BookingDetail() {
   const { id } = useParams();
@@ -23,7 +29,7 @@ export default function BookingDetail() {
   const qc = useQueryClient();
   const { data: lookups } = useLookups();
   const [tab, setTab] = useState<Tab>('services');
-  const [modal, setModal] = useState<null | 'cancel' | 'edit' | 'send' | 'follow'>(null);
+  const [modal, setModal] = useState<null | 'cancel' | 'edit' | 'send' | 'follow' | 'vouchers'>(null);
   const key = ['booking', id];
   const { data: b, isLoading, error } = useQuery<any>({ queryKey: key, queryFn: () => api.get(`/bookings/${id}`) });
   const inv = () => {
@@ -43,7 +49,7 @@ export default function BookingDetail() {
   if (isLoading) return <Loading />;
   if (error || !b) return <ErrorBox error={error ?? new Error('Not found')} />;
   const manage = can('booking.manage', 'booking.operations');
-  const closed = ['CANCELLED', 'REFUNDED', 'COMPLETED'].includes(b.status);
+  const closed = ['CANCELLED', 'REFUNDED'].includes(b.status);
 
   return (
     <div>
@@ -97,13 +103,31 @@ export default function BookingDetail() {
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-ink-line pt-4 dark:border-navy-600">
           {manage &&
+            !closed &&
             (NEXT[b.status] ?? []).map((s) => (
               <button key={s} className="btn-forest btn-sm" disabled={status.isPending} onClick={() => status.mutate(s)}>
                 Mark {humanize(s).toLowerCase()}
               </button>
             ))}
+          {manage && !closed && (
+            <select
+              aria-label="Change booking status"
+              className="input !w-auto !py-1.5 text-xs font-semibold"
+              value={b.status}
+              disabled={status.isPending}
+              onChange={(e) => {
+                if (e.target.value !== b.status) status.mutate(e.target.value);
+              }}
+            >
+              {BOOKING_STAGES.map((st) => (
+                <option key={st} value={st}>
+                  Status: {humanize(st)}
+                </option>
+              ))}
+            </select>
+          )}
           {can('booking.operations') && !closed && (
-            <button className="btn-outline btn-sm" disabled={vouchers.isPending} onClick={() => vouchers.mutate()}>
+            <button className="btn-outline btn-sm" onClick={() => setModal('vouchers')}>
               <Ticket className="h-4 w-4" /> Issue vouchers
             </button>
           )}
@@ -204,6 +228,20 @@ export default function BookingDetail() {
       {modal === 'cancel' && <CancelBooking b={b} onClose={() => setModal(null)} />}
       {modal === 'edit' && <EditBooking b={b} onClose={() => setModal(null)} />}
       {modal === 'send' && <SendDocs b={b} onClose={() => setModal(null)} />}
+      {modal === 'vouchers' && (
+        <VouchersModal
+          b={b}
+          issuing={vouchers.isPending}
+          onIssue={() => vouchers.mutate()}
+          onRevertStatus={manage && b.status !== 'CONFIRMED' ? () => status.mutate('CONFIRMED') : undefined}
+          onSend={() => setModal('send')}
+          onGoServices={() => {
+            setModal(null);
+            setTab('services');
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
       <ScheduleFollowUp open={modal === 'follow'} onClose={() => setModal(null)} bookingId={b.id} invalidate={key} />
     </div>
   );
@@ -865,6 +903,127 @@ function SendDocs({ b, onClose }: { b: any; onClose: () => void }) {
           <Send className="h-4 w-4" /> Send
         </button>
         <SendResult result={res} label="Document" />
+      </div>
+    </Modal>
+  );
+}
+
+function VouchersModal({
+  b,
+  issuing,
+  onIssue,
+  onRevertStatus,
+  onSend,
+  onGoServices,
+  onClose,
+}: {
+  b: any;
+  issuing: boolean;
+  onIssue: () => void;
+  onRevertStatus?: () => void;
+  onSend: () => void;
+  onGoServices: () => void;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const activeServices = (b.services ?? []).filter((s: any) => s.status !== 'CANCELLED');
+  const pendingServices = activeServices.filter((s: any) => s.status !== 'CONFIRMED');
+  const issuedCount = activeServices.filter((s: any) => !!s.voucherNo).length;
+
+  const confirmAll = useMutation({
+    mutationFn: async () => {
+      for (const s of pendingServices) {
+        await api.patch(`/bookings/${b.id}/services/${s.id}`, { status: 'CONFIRMED' });
+      }
+    },
+    onSuccess: () => {
+      toast.success('All services marked Confirmed');
+      qc.invalidateQueries({ queryKey: ['booking', b.id] });
+    },
+    onError: toast.error,
+  });
+
+  return (
+    <Modal open onClose={onClose} title="Vouchers & Service Details" size="lg">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3 text-xs dark:bg-navy-700">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-ink dark:text-white">{b.code}</span>
+            <BookingStatus status={b.status} />
+            <span className="text-ink-muted">
+              {issuedCount}/{activeServices.length} service vouchers issued
+            </span>
+          </div>
+          {onRevertStatus && (
+            <button type="button" className="btn-outline btn-sm" onClick={onRevertStatus}>
+              Back to Confirmed
+            </button>
+          )}
+        </div>
+
+        {!activeServices.length ? (
+          <Notice tone="warn">
+            No services added yet. Add services (Hotel, Cab, Flight, Sightseeing, etc.) in the <b>Services</b> tab first, then issue vouchers.
+            <div className="mt-2">
+              <button type="button" className="btn-primary btn-sm" onClick={onGoServices}>
+                Open Services tab
+              </button>
+            </div>
+          </Notice>
+        ) : (
+          <div className="divide-y divide-ink-line rounded-xl border border-ink-line dark:divide-navy-600 dark:border-navy-600">
+            {activeServices.map((s: any) => (
+              <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-mint-soft px-2 py-0.5 text-[11px] font-bold uppercase text-forest">
+                      {serviceLabel(s.type)}
+                    </span>
+                    <span className="font-semibold text-ink dark:text-white">{s.title}</span>
+                  </div>
+                  <div className="mt-0.5 text-xs text-ink-muted">
+                    {s.supplier?.name ? `Supplier: ${s.supplier.name} · ` : ''}
+                    {s.confirmationNo ? `Conf#: ${s.confirmationNo} · ` : ''}
+                    {s.voucherNo ? <span className="font-semibold text-forest">Voucher: {s.voucherNo}</span> : 'Voucher not issued yet'}
+                  </div>
+                </div>
+                <StatusPill status={s.status} />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {pendingServices.length > 0 && (
+          <Notice tone="warn">
+            {pendingServices.length} service(s) are not Confirmed yet. Confirm them before issuing vouchers.
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className="btn-forest btn-sm" disabled={confirmAll.isPending} onClick={() => confirmAll.mutate()}>
+                {confirmAll.isPending ? 'Confirming…' : `Confirm all (${pendingServices.length})`}
+              </button>
+              <button type="button" className="btn-outline btn-sm" onClick={onGoServices}>
+                Manage in Services tab
+              </button>
+            </div>
+          </Notice>
+        )}
+
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-ink-line pt-3 dark:border-navy-600">
+          <button type="button" className="btn-outline btn-sm" onClick={() => openFile(`/bookings/${b.id}/voucher.pdf`).catch(toast.error)}>
+            <FileText className="h-4 w-4" /> Voucher PDF
+          </button>
+          <button type="button" className="btn-wa btn-sm" onClick={onSend}>
+            <Send className="h-4 w-4" /> Send Voucher
+          </button>
+          <button
+            type="button"
+            className="btn-primary btn-sm"
+            disabled={issuing || !activeServices.length || pendingServices.length > 0}
+            onClick={onIssue}
+          >
+            <Ticket className="h-4 w-4" /> {issuing ? 'Issuing…' : issuedCount === activeServices.length && activeServices.length > 0 ? 'Re-sync Vouchers' : 'Issue Vouchers & Mark Vouchered'}
+          </button>
+        </div>
       </div>
     </Modal>
   );

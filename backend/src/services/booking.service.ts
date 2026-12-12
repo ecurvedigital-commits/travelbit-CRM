@@ -97,10 +97,10 @@ export async function recalcLifetimeValue(customerId: string, client: Tx | typeo
 }
 
 export const BOOKING_FLOW: Record<string, string[]> = {
-  CONFIRMED: ['VOUCHERED', 'ON_TRIP', 'CANCELLED'],
-  VOUCHERED: ['ON_TRIP', 'CONFIRMED', 'CANCELLED'],
-  ON_TRIP: ['COMPLETED'],
-  COMPLETED: [],
+  CONFIRMED: ['VOUCHERED', 'ON_TRIP', 'COMPLETED', 'CANCELLED'],
+  VOUCHERED: ['CONFIRMED', 'ON_TRIP', 'COMPLETED', 'CANCELLED'],
+  ON_TRIP: ['VOUCHERED', 'CONFIRMED', 'COMPLETED'],
+  COMPLETED: ['ON_TRIP', 'VOUCHERED', 'CONFIRMED'],
   CANCELLED: ['REFUNDED'],
   REFUNDED: [],
 };
