@@ -65,13 +65,15 @@
     function (ev) {
       var form = ev.target;
       if (!(form instanceof HTMLFormElement) || form.hasAttribute('data-tb-ignore')) return;
-      var key = form.getAttribute('data-tb-form') || form.id;
-      if (!key) return;
+      var key = form.getAttribute('data-tb-form') || form.id || form.getAttribute('name') || 'website_form';
       var data = { form_id: key };
+      var hasContact = false;
       new FormData(form).forEach(function (v, k) {
         if (typeof v !== 'string' || SKIP.test(k)) return;
+        if (v.trim() && /name|phone|mobile|whatsapp|email|mail|msg|message/i.test(k)) hasContact = true;
         data[k] = data[k] ? data[k] + ', ' + v : v; // checkboxes with one name
       });
+      if (!form.getAttribute('data-tb-form') && !form.id && !hasContact) return;
       // honeypot passthrough: Web3Forms "botcheck" stays as the site set it
       send(data);
     },

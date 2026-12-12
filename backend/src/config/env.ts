@@ -11,7 +11,7 @@ const schema = z.object({
   APP_URL: z.string().default('http://localhost:5173'),
   API_URL: z.string().default('http://localhost:4000'),
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
-  PUBLIC_CORS_ORIGINS: z.string().default('https://travelbitholidays.co,https://www.travelbitholidays.co'),
+  PUBLIC_CORS_ORIGINS: z.string().default('https://travelbitholidays.co,https://www.travelbitholidays.co,https://travelbitholidays.co.in,https://www.travelbitholidays.co.in'),
   DATABASE_URL: z.string().min(1),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),

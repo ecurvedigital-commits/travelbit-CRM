@@ -20,6 +20,20 @@ import { logger } from '../lib/logger';
 
 const r = Router();
 
+r.get('/tb-crm.js', (_req, res) => {
+  const candidates = [
+    path.resolve(__dirname, '../../../docs/website-snippet/tb-crm.js'),
+    path.resolve(process.cwd(), '../docs/website-snippet/tb-crm.js'),
+    path.resolve(process.cwd(), 'docs/website-snippet/tb-crm.js'),
+  ];
+  const file = candidates.find((p) => fs.existsSync(p));
+  if (!file) return res.sendStatus(404);
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  return res.sendFile(file);
+});
+
 const str = (max = 500) => z.union([z.string(), z.number()]).transform(String).pipe(z.string().max(max)).optional();
 
 /** Meta fields; all other keys are form fields handled by formMapping. */
