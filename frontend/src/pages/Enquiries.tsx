@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Filter, MessageCircle, MessagesSquare, Phone, Save, X } from 'lucide-react';
+import { Download, Filter, MessageCircle, MessagesSquare, Phone, Save, Trash2, X } from 'lucide-react';
 import { api, openFile, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, salesUsers } from '../hooks/useLookups';
@@ -58,6 +58,31 @@ export default function Enquiries() {
     },
     onError: toast.error,
   });
+  const bulkDelete = useMutation({
+    mutationFn: (ids: string[]) => api.post<{ deleted: number }>('/enquiries/bulk-delete', { ids }),
+    onSuccess: (r) => {
+      toast.success(`${r.deleted} ${r.deleted === 1 ? 'enquiry' : 'enquiries'} deleted`);
+      setSelected([]);
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['pipeline'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['sidebar', 'channels'] });
+    },
+    onError: toast.error,
+  });
+  const delOne = useMutation({
+    mutationFn: (id: string) => api.del(`/enquiries/${id}`),
+    onSuccess: (_r, id) => {
+      toast.success('Enquiry deleted');
+      setSelected((s) => s.filter((x) => x !== id));
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['pipeline'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      qc.invalidateQueries({ queryKey: ['sidebar', 'channels'] });
+    },
+    onError: toast.error,
+  });
+  const canSelect = can('enquiry.assign') || can('enquiry.delete');
   const saveFilter = useMutation({
     mutationFn: (name: string) => api.post('/enquiries/saved-filters', { name, filters: Object.fromEntries(Object.entries(filters).filter(([, v]) => v)) }),
     onSuccess: () => {
@@ -182,20 +207,38 @@ export default function Enquiries() {
           </div>
         )}
 
-        {selected.length > 0 && can('enquiry.assign') && (
+        {selected.length > 0 && canSelect && (
           <div className="flex flex-wrap items-center gap-2 border-b border-ink-line bg-saffron-50 px-3 py-2 text-sm dark:border-navy-600 dark:bg-navy-700">
             <b>{selected.length} selected</b>
-            <select className="input w-auto" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
-              <option value="">Assign to…</option>
-              {salesUsers(lookups).map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
-            <button className="btn-forest btn-sm" disabled={!assignTo || bulk.isPending} onClick={() => bulk.mutate()}>
-              Reassign
-            </button>
+            {can('enquiry.assign') && (
+              <>
+                <select className="input w-auto" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
+                  <option value="">Assign to…</option>
+                  {salesUsers(lookups).map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
+                <button className="btn-forest btn-sm" disabled={!assignTo || bulk.isPending} onClick={() => bulk.mutate()}>
+                  Reassign
+                </button>
+              </>
+            )}
+            {can('enquiry.delete') && (
+              <button
+                type="button"
+                className="btn-sm inline-flex items-center gap-1 rounded-lg bg-danger px-2.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                disabled={bulkDelete.isPending}
+                onClick={() => {
+                  if (window.confirm(`Delete ${selected.length} selected ${selected.length === 1 ? 'enquiry' : 'enquiries'}?`)) {
+                    bulkDelete.mutate(selected);
+                  }
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> {bulkDelete.isPending ? 'Deleting…' : 'Delete selected'}
+              </button>
+            )}
             <button className="btn-ghost btn-sm" onClick={() => setSelected([])}>
               Cancel
             </button>
@@ -214,7 +257,7 @@ export default function Enquiries() {
               <table className="table-base">
                 <thead>
                   <tr>
-                    {can('enquiry.assign') && (
+                    {canSelect && (
                       <th className="w-8">
                         <input type="checkbox" className="accent-forest" checked={allChecked} onChange={(e) => setSelected(e.target.checked ? items.map((i) => i.id) : [])} aria-label="Select all" />
                       </th>
@@ -234,7 +277,7 @@ export default function Enquiries() {
                     const overdue = e.nextFollowUpAt && new Date(e.nextFollowUpAt) < new Date();
                     return (
                       <tr key={e.id}>
-                        {can('enquiry.assign') && (
+                        {canSelect && (
                           <td>
                             <input type="checkbox" className="accent-forest" checked={selected.includes(e.id)} onChange={(ev) => setSelected((s) => (ev.target.checked ? [...s, e.id] : s.filter((x) => x !== e.id)))} aria-label={`Select ${e.code}`} />
                           </td>
@@ -302,6 +345,22 @@ export default function Enquiries() {
                                 )}
                               </>
                             )}
+                            {can('enquiry.delete') && (
+                              <button
+                                type="button"
+                                className="btn-ghost btn-sm !px-2 text-danger hover:bg-red-50"
+                                title={`Delete ${e.code}`}
+                                aria-label={`Delete ${e.code}`}
+                                disabled={delOne.isPending}
+                                onClick={() => {
+                                  if (window.confirm(`Delete ${e.code} (${e.customer?.name ?? 'this lead'})?`)) {
+                                    delOne.mutate(e.id);
+                                  }
+                                }}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -350,6 +409,20 @@ export default function Enquiries() {
                           <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
                         </a>
                       ))}
+                    {can('enquiry.delete') && (
+                      <button
+                        type="button"
+                        className="btn-outline btn-sm border-red-200 text-danger hover:bg-red-50"
+                        disabled={delOne.isPending}
+                        onClick={() => {
+                          if (window.confirm(`Delete ${e.code} (${e.customer?.name ?? 'this lead'})?`)) {
+                            delOne.mutate(e.id);
+                          }
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </button>
+                    )}
                   </div>
                 </li>
               ))}

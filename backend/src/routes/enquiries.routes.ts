@@ -338,6 +338,19 @@ r.post(
   }),
 );
 
+r.post(
+  '/bulk-delete',
+  requirePermission('enquiry.delete'),
+  validate(z.object({ ids: z.array(z.string()).min(1).max(200) })),
+  ah(async (req, res) => {
+    const ids: string[] = req.body.ids;
+    const result = await prisma.enquiry.updateMany({ where: { id: { in: ids }, deletedAt: null }, data: { deletedAt: new Date() } });
+    await audit(req, 'BULK_DELETE', 'Enquiry', null, { count: result.count, ids });
+    emitToStaff('enquiry:updated', { bulkDeleted: result.count });
+    res.json({ deleted: result.count });
+  }),
+);
+
 r.get(
   '/:id',
   ah(async (req, res) => {
