@@ -303,16 +303,29 @@ r.post(
       smtp: () => verifySmtp('smtp'),
       gmail: () => verifySmtp('gmail'),
       automation: async () => {
-        const c = await getCredentials<{ inboundSecret?: string; outboundUrl?: string }>('automation');
-        if (!c?.config.inboundSecret) return { ok: false, detail: 'Enter a webhook secret first' };
-        if (c.config.outboundUrl) {
+        const c = await getCredentials<{ geminiApiKey?: string; inboundSecret?: string; outboundUrl?: string }>('automation');
+        const hasGemini = !!c?.config.geminiApiKey?.trim();
+        const hasSecret = !!c?.config.inboundSecret?.trim();
+        if (!hasGemini && !hasSecret) return { ok: false, detail: 'Enter a Gemini API Key or a Webhook secret first' };
+        if (c?.config.outboundUrl) {
           try {
             new URL(c.config.outboundUrl);
           } catch {
             return { ok: false, detail: 'Outbound URL must be a valid http(s):// URL' };
           }
         }
-        return { ok: true, detail: `FastAPI / n8n webhook ready${c.config.outboundUrl ? ' (outbound URL configured)' : ''}` };
+        if (hasGemini) {
+          try {
+            const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(c!.config.geminiApiKey!.trim())}`, {
+              signal: AbortSignal.timeout(8_000),
+            });
+            if (!r.ok) return { ok: false, detail: `Gemini API key invalid (HTTP ${r.status})` };
+          } catch {
+            return { ok: false, detail: 'Could not reach Gemini API to verify key' };
+          }
+        }
+        const parts = [hasGemini ? 'Gemini AI lead filter ready' : null, hasSecret ? 'FastAPI / n8n webhook ready' : null].filter(Boolean);
+        return { ok: true, detail: parts.join(' · ') };
       },
     };
     const result = await verifiers[provider]();
