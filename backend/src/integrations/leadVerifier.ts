@@ -26,8 +26,14 @@ export interface LeadCheckResult {
 
 const JUNK_SENDER = /(no[-_]?reply|donotreply|mailer-daemon|newsletter|notifications?|alerts?|billing|invoice|receipts?|updates?@|marketing@|promo@|digest@|automated|bounce)/i;
 const JUNK_BODY = /(unsubscribe|view in browser|manage preferences|opt[- ]out|verification code|one[- ]time password|\botp\b|privacy policy|terms of service)/i;
+const SOCIAL_SPAM =
+  /\b(like\s*(?:and\s*)?comment|comment\s*(?:and\s*)?share|follow\s*(?:me|back|for\s*follow)|f4f|l4l|collab(?:oration)?|paid\s*(?:promo|promotion|partnership)|shoutout|dm\s*for\s*(?:promo|collab)|link\s*in\s*bio|earn\s*money|work\s*from\s*home|crypto|forex|loan|seo\s*service|web\s*(?:design|development)|digital\s*marketing)\b/i;
+const B2B_VENDOR =
+  /\b(b2b\s*(?:rates?|partner|offer|package)|dmc\s*(?:rates?|partner)|agent\s*rates?|special\s*b2b|travel\s*partner|hotelier\s*partnership|seo\s*proposal|backlinks?)\b/i;
 const TRAVEL_INTENT =
-  /\b(tour|package|packages|yatra|char\s*dham|chardham|kedarnath|badrinath|gangotri|yamunotri|hemkund|kashmir|manali|shimla|ladakh|leh|uttarakhand|nainital|mussoorie|corbett|auli|rishikesh|haridwar|goa|kerala|rajasthan|jaipur|udaipur|andaman|bali|dubai|thailand|singapore|maldives|europe|nepal|bhutan|honeymoon|family\s*trip|group\s*tour|holiday|vacation|itinerary|hotel|resort|cab|taxi|tempo|traveller|helicopter|heli|darshan|quote|quotation|price|cost|budget|pax|adults|children|nights|days|ex[-\s]?delhi|ex[-\s]?haridwar|booking|book\s*now|travel\s*date)\b/i;
+  /\b(tour|package|packages|yatra|char\s*dham|chardham|kedarnath|badrinath|gangotri|yamunotri|hemkund|kashmir|manali|shimla|ladakh|leh|uttarakhand|nainital|mussoorie|corbett|auli|rishikesh|haridwar|goa|kerala|rajasthan|jaipur|udaipur|andaman|bali|dubai|thailand|singapore|maldives|europe|nepal|bhutan|ayodhya|varanasi|honeymoon|family\s*trip|group\s*tour|holiday|vacation|itinerary|hotel|resort|cab|taxi|tempo|traveller|helicopter|heli|darshan|quote|quotation|price|cost|budget|pax|adults|children|nights|days|ex[-\s]?delhi|ex[-\s]?haridwar|booking|book\s*now|travel\s*date|trip|visit)\b/i;
+const ENQUIRY_PHRASE =
+  /\b(how\s*much|rate|rates|details?|price|charges?|fees?|want\s*to\s*(?:go|book|visit|travel)|planning|need\s*(?:a|info|details)|call\s*me|contact|number|dates?|family|couple|person|batao|kitna|kitne|chahiye|bhejo|jankari)\b/i;
 
 export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
   const email = (input.email || '').trim();
@@ -38,23 +44,29 @@ export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
   if (email && JUNK_SENDER.test(email)) {
     return { valid: false, reason: 'Automated/newsletter sender', via: 'builtin' };
   }
+  if (SOCIAL_SPAM.test(combined)) {
+    return { valid: false, reason: 'Spam / promo / engagement-bait message', via: 'builtin' };
+  }
   if (JUNK_BODY.test(combined) && !TRAVEL_INTENT.test(combined)) {
     return { valid: false, reason: 'Marketing/notification email without travel intent', via: 'builtin' };
   }
   if (input.channel === 'EMAIL') {
+    if (B2B_VENDOR.test(combined)) {
+      return { valid: false, reason: 'B2B / vendor promotional email', via: 'builtin' };
+    }
     if (!TRAVEL_INTENT.test(combined)) {
       return { valid: false, reason: 'No travel/tour enquiry keywords found', via: 'builtin' };
     }
     return { valid: true, reason: 'Matched travel enquiry keywords', via: 'builtin' };
   }
-  // For WhatsApp / Instagram / Messenger: skip pure reel shares or empty/1-word noise unless travel intent or inquiry text is present
-  if (/^\[(ig_reel|sticker|like|share|thumbs_up|attachment)\]/i.test(text) && !TRAVEL_INTENT.test(text)) {
+  // For WhatsApp / Instagram / Messenger: skip reel shares, stickers, likes, or generic non-enquiry chatter
+  if (/^\[(ig_reel|story_mention|sticker|like|share|thumbs_up|attachment|message)\]$/i.test(text) || /^(instagram|messenger) chat$/i.test(text)) {
     return { valid: false, reason: 'Non-lead media/reel share', via: 'builtin' };
   }
-  if (TRAVEL_INTENT.test(combined) || text.length >= 12) {
-    return { valid: true, reason: 'Potential social/chat lead', via: 'builtin' };
+  if (TRAVEL_INTENT.test(combined) || ENQUIRY_PHRASE.test(combined)) {
+    return { valid: true, reason: 'Potential travel enquiry', via: 'builtin' };
   }
-  return { valid: false, reason: 'Short/non-lead message', via: 'builtin' };
+  return { valid: false, reason: 'No travel or enquiry intent detected', via: 'builtin' };
 }
 
 export async function verifyPotentialLead(input: LeadCheckInput): Promise<LeadCheckResult> {

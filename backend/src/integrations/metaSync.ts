@@ -156,7 +156,7 @@ export async function syncSocialConversations(
     if (!senderId) continue;
 
     const profile = customerPart?.name || customerPart?.username ? { name: customerPart.name || `@${customerPart.username}` } : await senderProfile(channel, senderId);
-    const preview = msgs.find((m) => m.message)?.message || `${channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} chat`;
+    const preview = msgs.find((m) => m.message)?.message || (msgs.some((m) => m.attachments?.data?.length) ? '[attachment]' : `${channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} chat`);
     const resSocial = await handleInboundSocial(channel, senderId, profile.name, preview);
     if (!resSocial) continue;
     const { customer } = resSocial;
