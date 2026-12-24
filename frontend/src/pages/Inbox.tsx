@@ -8,7 +8,7 @@ import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'r
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Send, StickyNote, Upload, UserRound, X } from 'lucide-react';
+import { ArrowLeft, Clock, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Send, Sparkles, StickyNote, Upload, UserRound, X } from 'lucide-react';
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Avatar, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Textarea, useToast } from '../components/ui';
@@ -619,6 +619,26 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
     onError: toast.error,
   });
 
+  // AI copilot: drafts only – the consultant edits and sends.
+  const ai = useQuery<{ available: boolean; features?: { copilotEnabled?: boolean; attachmentParseEnabled?: boolean } }>({ queryKey: ['automation', 'ai'], queryFn: () => api.get('/automations/ai/status'), staleTime: 300_000 });
+  const [suggestions, setSuggestions] = useState<{ replies: { tone: string; text: string }[]; intent?: string; missingInfo?: string[] } | null>(null);
+  useEffect(() => setSuggestions(null), [customerId]);
+  const suggest = useMutation({
+    mutationFn: () => api.post<{ ok: boolean; reason?: string; replies?: { tone: string; text: string }[]; intent?: string; missingInfo?: string[] }>(`/inbox/customers/${customerId}/ai-replies`, {}),
+    onSuccess: (r) => (r.ok && r.replies ? setSuggestions({ replies: r.replies, intent: r.intent, missingInfo: r.missingInfo }) : toast.info(r.reason || 'No suggestion available')),
+    onError: toast.error,
+  });
+  const [parsed, setParsed] = useState<any>(null);
+  const parse = useMutation({
+    mutationFn: (id: string) => api.post<any>(`/inbox/messages/${id}/ai-parse`, {}),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['inbox', 'thread'] });
+      if (!r.ok) toast.info(r.reason || 'Could not read the file');
+      else setParsed(r);
+    },
+    onError: toast.error,
+  });
+
   if (isLoading) return <Loading />;
   if (error || !c) return <ErrorBox error={error} />;
 
@@ -677,7 +697,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
 
       <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto bg-[#F4F1EA] p-4 dark:bg-navy-900">
         {data.messages.length ? (
-          data.messages.map((m: any) => <Bubble key={m.id} m={m} onDelete={(id) => delMsg.mutate(id)} />)
+          data.messages.map((m: any) => <Bubble key={m.id} m={m} onDelete={(id) => delMsg.mutate(id)} onAiParse={ai.data?.available && ai.data.features?.attachmentParseEnabled !== false ? (id) => parse.mutate(id) : undefined} aiBusy={parse.isPending && parse.variables === m.id} />)
         ) : (
           <Empty title={`No messages with ${c.name.split(' ')[0]} yet`} hint="Start the conversation below. Everything you send or log is saved here for the whole team." />
         )}
@@ -686,6 +706,28 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
 
       <footer className="space-y-2 border-t border-ink-line p-3">
         <SendResult result={result} label={sentLabel} />
+        <ServiceWindowBadge via={via} window={data.serviceWindow?.[via]} />
+        {suggestions && (
+          <div className="rounded-xl border border-saffron-100 bg-saffron-50/60 p-2">
+            <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-saffron-700">
+              <span className="flex items-center gap-1">
+                <Sparkles className="h-3 w-3" /> AI suggestions{suggestions.intent ? ` · ${suggestions.intent}` : ''} – click to edit, nothing is sent automatically
+              </span>
+              <button type="button" onClick={() => setSuggestions(null)} aria-label="Close suggestions">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex flex-col gap-1">
+              {suggestions.replies.map((s, i) => (
+                <button key={i} type="button" className="rounded-lg bg-white px-2.5 py-1.5 text-left text-xs hover:bg-mint-soft" onClick={() => setText(s.text)}>
+                  <span className="mr-1 font-semibold capitalize text-ink-muted">{s.tone}:</span>
+                  {s.text}
+                </button>
+              ))}
+            </div>
+            {!!suggestions.missingInfo?.length && <div className="mt-1 text-[11px] text-ink-muted">Still to ask: {suggestions.missingInfo.join(', ')}</div>}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Reply via</span>
           {vias.map((x) => {
@@ -802,12 +844,64 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit();
             }}
           />
+          {ai.data?.available && ai.data.features?.copilotEnabled !== false && via !== 'CALL' && via !== 'NOTE' && (
+            <button type="button" className="btn-outline shrink-0 self-end !px-3 text-saffron-700" disabled={suggest.isPending} onClick={() => suggest.mutate()} title="Suggest a reply with AI" aria-label="Suggest a reply with AI">
+              <Sparkles className={clsx('h-4 w-4', suggest.isPending && 'animate-pulse')} />
+            </button>
+          )}
           <button className={clsx('shrink-0 self-end', via === 'WHATSAPP' ? 'btn-wa' : 'btn-forest')} disabled={(!text.trim() && !file) || !!missing.length || send.isPending} onClick={submit}>
             <Send className="h-4 w-4" /> <span className="hidden sm:inline">{send.isPending ? 'Sending…' : v.button}</span>
           </button>
         </div>
         <div className="text-[10px] text-ink-faint">Ctrl + Enter to send.</div>
       </footer>
+      <Modal open={!!parsed} onClose={() => setParsed(null)} title="Read with AI">
+        {parsed && (
+          <div className="space-y-3 text-sm">
+            <Notice tone="warn">AI can misread. Nothing is saved to payments or travellers until someone approves it under Automations → Approvals.</Notice>
+            <div>
+              <b className="capitalize">{String(parsed.docType).replace(/_/g, ' ').toLowerCase()}</b> – {parsed.summary}
+            </div>
+            {parsed.transcript && <div className="whitespace-pre-wrap rounded-lg bg-slate-50 p-2 text-xs">{parsed.transcript}</div>}
+            {parsed.suggestion && (
+              <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-xs">
+                {Object.entries(parsed.suggestion)
+                  .filter(([k, v]) => v != null && !['messageId', 'customerId', 'bookingId'].includes(k))
+                  .map(([k, v]) => (
+                    <div key={k} className="contents">
+                      <dt className="font-semibold text-ink-muted">{k}</dt>
+                      <dd>{String(v)}</dd>
+                    </div>
+                  ))}
+              </dl>
+            )}
+            {parsed.approvalId && (
+              <Link to="/automations" className="btn-primary btn-sm inline-flex">
+                Review the suggestion
+              </Link>
+            )}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+/** Meta's 24-hour customer-service window: outside it WhatsApp needs an approved template; IG/Messenger cannot be messaged. */
+function ServiceWindowBadge({ via, window: w }: { via: ReplyVia; window?: { open: boolean; expiresAt: string | null; lastInboundAt: string | null } }) {
+  if (!w || !['WHATSAPP', 'INSTAGRAM', 'MESSENGER'].includes(via)) return null;
+  if (w.open && w.expiresAt) {
+    const hrs = Math.max(0, (new Date(w.expiresAt).getTime() - Date.now()) / 3_600_000);
+    return (
+      <div className={clsx('flex items-center gap-1 text-[11px]', hrs < 3 ? 'text-amber-700' : 'text-emerald-700')}>
+        <Clock className="h-3 w-3" /> Reply window open – {hrs < 1 ? `${Math.round(hrs * 60)} min` : `${Math.floor(hrs)} h`} left for free-form messages.
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-1 text-[11px] text-red-700">
+      <Clock className="h-3 w-3" />
+      {via === 'WHATSAPP' ? '24-hour window closed – free text may be rejected by WhatsApp; use an approved template.' : `24-hour window closed – ${via === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} only allows replies after the customer writes again.`}
     </div>
   );
 }

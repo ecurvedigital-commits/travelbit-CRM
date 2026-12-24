@@ -50,6 +50,8 @@ export async function ensureBookingForEnquiry(enquiryId: string, userId?: string
     await logActivity({ type: 'BOOKING_CREATED', title: `Booking ${b.code} auto-created (${title})`, bookingId: b.id, enquiryId: e.id, customerId: e.customerId, userId: userId ?? null }, tx);
     return b;
   });
+  const { emitAutomationEvent } = await import('./automation');
+  emitAutomationEvent('BOOKING_CONFIRMED', { entityType: 'Booking', entityId: booking.id, bookingId: booking.id, customerId: booking.customerId, enquiryId: booking.enquiryId, actorUserId: userId ?? null, dedupeKey: booking.id });
   return booking;
 }
 

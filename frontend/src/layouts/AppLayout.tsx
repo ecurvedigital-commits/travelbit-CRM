@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import {
   LayoutDashboard, Users, KanbanSquare, Package, CalendarCheck, Wallet, PhoneCall, MessageCircle, UserRound, Truck, Handshake, Star, BarChart3, Settings, Search, Bell, Plus,
-  Menu, X, LogOut, ChevronsLeft, ChevronsRight, FileText, ClipboardList,
+  Menu, X, LogOut, ChevronsLeft, ChevronsRight, FileText, ClipboardList, Workflow,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../services/api';
@@ -49,6 +49,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/customers', label: 'Customers', icon: UserRound, perms: ['customer.read'] },
       { to: '/reviews', label: 'Reviews', icon: Star, perms: ['review.read'] },
       { to: '/reports', label: 'Reports', icon: BarChart3, perms: ['report.read'] },
+      { to: '/automations', label: 'Automations', icon: Workflow, perms: ['automation.read', 'automation.manage'] },
       { to: '/settings', label: 'Settings', icon: Settings, perms: ['settings.read', 'settings.manage', 'user.manage', 'settings.system'] },
     ],
   },

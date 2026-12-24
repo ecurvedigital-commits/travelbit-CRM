@@ -12,6 +12,8 @@ import { PrismaClient, type RoleKey, type Region, type Channel } from '@prisma/c
 import { PERMISSIONS, ROLE_PERMISSIONS, ROLE_LABELS } from '../src/config/permissions';
 import { BUILTIN_FORMS } from '../src/services/formMapping';
 import { CATEGORIES, DEPARTURE_CITIES, DESTINATIONS, MESSAGE_TEMPLATES, PACKAGES, PACKAGE_TYPES } from './data/catalogue';
+import { SYSTEM_RULES, seedAutomationDefaults } from '../src/services/automation/seedDefaults';
+import { AUTOMATION_TEMPLATES } from '../src/services/automation/templates';
 
 const prisma = new PrismaClient();
 const slugify = (s: string) =>
@@ -101,6 +103,10 @@ async function main() {
     await prisma.messageTemplate.upsert({ where: { key: t.key }, create: { ...t, channel: t.channel as Channel }, update: {} });
   }
   console.log('✓ message templates');
+
+  // Built-in automation rules + templates (create-only: never overwrites toggles / edits made in the CRM)
+  const auto = await seedAutomationDefaults(prisma);
+  console.log(`✓ automation rules (${SYSTEM_RULES.length} built-in, ${auto.rules} new; ${AUTOMATION_TEMPLATES.length} templates)`);
 
   // First Super Admin
   if ((await prisma.user.count()) === 0) {

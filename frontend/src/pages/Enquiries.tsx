@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useLookups, salesUsers } from '../hooks/useLookups';
 import { Card, Empty, ErrorBox, Loading, PageHeader, Pagination, Select, useToast } from '../components/ui';
 import { EnquiryStatus } from '../components/StatusChip';
+import { LeadTierBadge } from '../components/AutomationBits';
 import { ago, dateTime, telLink, waLink } from '../utils/format';
 import { ENQUIRY_STATUSES, SOURCES, GROUP_SIZES, groupLabel } from '../utils/labels';
 import { chatLink, sourceToTab } from '../utils/channels';
@@ -304,7 +305,10 @@ export default function Enquiries() {
                         </td>
                         <td className="whitespace-nowrap">{e.assignedTo?.name ?? <span className="text-danger">Unassigned</span>}</td>
                         <td>
-                          <EnquiryStatus status={e.status} />
+                          <div className="flex flex-wrap items-center gap-1">
+                            <EnquiryStatus status={e.status} />
+                            <LeadTierBadge tier={e.leadTier} score={e.leadScore} reason={e.leadScoreReason} />
+                          </div>
                         </td>
                         <td className={`whitespace-nowrap text-xs ${overdue ? 'font-semibold text-danger' : ''}`}>{e.nextFollowUpAt ? dateTime(e.nextFollowUpAt) : '—'}</td>
                         <td>
@@ -381,7 +385,10 @@ export default function Enquiries() {
                         {e.code} · {SOURCES[e.source]} · {ago(e.createdAt)}
                       </div>
                     </div>
-                    <EnquiryStatus status={e.status} />
+                    <div className="flex flex-col items-end gap-1">
+                      <EnquiryStatus status={e.status} />
+                      <LeadTierBadge tier={e.leadTier} score={e.leadScore} />
+                    </div>
                   </Link>
                   <div className="mt-2 flex flex-wrap gap-2">
                     {canChat && e.customer?.id && (

@@ -5,7 +5,7 @@
  */
 import type { Channel } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { sendWhatsAppDocument, sendWhatsAppMedia, sendWhatsAppText, type SendResult } from '../integrations/whatsapp';
+import { sendWhatsAppDocument, sendWhatsAppMedia, sendWhatsAppTemplate, sendWhatsAppText, type SendResult } from '../integrations/whatsapp';
 import { sendEmail } from '../integrations/email';
 import { sendSocialAttachment, sendSocialText } from '../integrations/meta';
 import { emitToStaff } from '../lib/socket';
@@ -90,7 +90,7 @@ function socialMediaKind(mimeType: string): 'image' | 'video' | 'audio' | 'file'
 export async function sendWhatsAppToCustomer(
   customer: { id: string; phone: string | null; whatsapp: string | null },
   text: string,
-  opts: { userId?: string; templateName?: string; pdf?: { buffer: Buffer; filename: string }; attachment?: ChatAttachment; account?: string | null } = {},
+  opts: { userId?: string; templateName?: string; pdf?: { buffer: Buffer; filename: string }; attachment?: ChatAttachment; account?: string | null; meta?: Record<string, unknown> } = {},
 ): Promise<OutboundResult> {
   const to = customer.whatsapp || customer.phone;
   if (!to) throw new Error('Customer has no phone / WhatsApp number');
@@ -102,19 +102,39 @@ export async function sendWhatsAppToCustomer(
       ? await sendWhatsAppDocument(to, opts.pdf.buffer, opts.pdf.filename, text.slice(0, 1000), text, line)
       : await sendWhatsAppText(to, text, line);
   const body = text || (att ? `[${socialMediaKind(att.mimeType)}: ${att.filename}]` : '');
-  const meta = att
+  const fileMeta = att
     ? { attachments: [{ type: socialMediaKind(att.mimeType), url: att.localUrl, name: att.filename, mimeType: att.mimeType }] }
     : opts.pdf
       ? { attachment: opts.pdf.filename }
       : undefined;
+  const meta = fileMeta || opts.meta ? { ...(opts.meta ?? {}), ...(fileMeta ?? {}) } : undefined;
   return logOutbound(customer.id, 'WHATSAPP', body, result, { userId: opts.userId, templateName: opts.templateName, externalTo: to, mediaUrl: att?.localUrl, meta });
+}
+
+/**
+ * Approved WhatsApp template (the only kind Meta delivers outside the 24-hour window).
+ * `params` fill the template body variables in order; `text` is what the inbox shows.
+ */
+export async function sendWhatsAppTemplateToCustomer(
+  customer: { id: string; phone: string | null; whatsapp: string | null },
+  waTemplateName: string,
+  language: string,
+  params: string[],
+  text: string,
+  opts: { userId?: string; templateName?: string; account?: string | null; meta?: Record<string, unknown> } = {},
+): Promise<OutboundResult> {
+  const to = customer.whatsapp || customer.phone;
+  if (!to) throw new Error('Customer has no phone / WhatsApp number');
+  const line = opts.account || (await conversationAccount(customer.id, 'WHATSAPP'));
+  const result = await sendWhatsAppTemplate(to, waTemplateName, language, params, text, line);
+  return logOutbound(customer.id, 'WHATSAPP', text, result, { userId: opts.userId, templateName: opts.templateName ?? waTemplateName, externalTo: to, meta: { ...(opts.meta ?? {}), waTemplate: waTemplateName } });
 }
 
 export async function sendEmailToCustomer(
   customer: { id: string; email: string | null },
   subject: string,
   text: string,
-  opts: { userId?: string; templateName?: string; attachments?: { filename: string; content: Buffer }[]; chatAttachment?: ChatAttachment; account?: string | null } = {},
+  opts: { userId?: string; templateName?: string; attachments?: { filename: string; content: Buffer }[]; chatAttachment?: ChatAttachment; account?: string | null; meta?: Record<string, unknown> } = {},
 ): Promise<OutboundResult> {
   if (!customer.email) throw new Error('Customer has no email address');
   const account = (opts.account || (await conversationAccount(customer.id, 'EMAIL'))) as 'smtp' | 'gmail' | null;
@@ -123,11 +143,12 @@ export async function sendEmailToCustomer(
     : opts.attachments;
   const body = text || (opts.chatAttachment ? `[file: ${opts.chatAttachment.filename}]` : '');
   const result = await sendEmail({ to: customer.email, subject, text: body, attachments: mailAtts, provider: account });
-  const meta = opts.chatAttachment
+  const fileMeta = opts.chatAttachment
     ? { attachments: [{ type: socialMediaKind(opts.chatAttachment.mimeType), url: opts.chatAttachment.localUrl, name: opts.chatAttachment.filename, mimeType: opts.chatAttachment.mimeType }] }
     : opts.attachments
       ? { attachments: opts.attachments.map((a) => a.filename) }
       : undefined;
+  const meta = fileMeta || opts.meta ? { ...(opts.meta ?? {}), ...(fileMeta ?? {}) } : undefined;
   return logOutbound(customer.id, 'EMAIL', body, result, {
     userId: opts.userId,
     subject,
@@ -143,7 +164,7 @@ export async function sendSocialToCustomer(
   customerId: string,
   channel: 'MESSENGER' | 'INSTAGRAM',
   text: string,
-  opts: { userId?: string; templateName?: string; attachment?: ChatAttachment } = {},
+  opts: { userId?: string; templateName?: string; attachment?: ChatAttachment; meta?: Record<string, unknown> } = {},
 ): Promise<OutboundResult> {
   const conv = await prisma.conversation.findUnique({ where: { customerId_channel: { customerId, channel } } });
   if (!conv?.externalId) throw new Error(`This customer has not messaged you on ${channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} yet`);
@@ -158,9 +179,8 @@ export async function sendSocialToCustomer(
     result = await sendSocialText(channel, conv.externalId, text);
   }
   const body = text || (att ? `[${socialMediaKind(att.mimeType)}: ${att.filename}]` : '');
-  const meta = att
-    ? { attachments: [{ type: socialMediaKind(att.mimeType), url: att.localUrl, name: att.filename, mimeType: att.mimeType }] }
-    : undefined;
+  const fileMeta = att ? { attachments: [{ type: socialMediaKind(att.mimeType), url: att.localUrl, name: att.filename, mimeType: att.mimeType }] } : undefined;
+  const meta = fileMeta || opts.meta ? { ...(opts.meta ?? {}), ...(fileMeta ?? {}) } : undefined;
   return logOutbound(customerId, channel, body, result, { userId: opts.userId, templateName: opts.templateName, externalTo: conv.externalId, mediaUrl: att?.localUrl, meta });
 }
 

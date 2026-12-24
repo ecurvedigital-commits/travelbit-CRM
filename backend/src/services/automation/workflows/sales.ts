@@ -1,0 +1,223 @@
+/**
+ * Phase 1 – sales, lead intake and pipeline automations.
+ *   welcome / off-hours reply (rules + SEND_TEMPLATE), follow-up tasks on status changes,
+ *   quotation drip Day 1/3/7 (auto-cancelled on reply / status change / new version),
+ *   quote viewed + expiry reminders, untouched-lead escalation and reassignment,
+ *   cold-lead revival + auto-archive, seasonal re-engagement.
+ */
+import type { EnquiryStatus } from '@prisma/client';
+import { prisma } from '../../../lib/prisma';
+import { getSetting } from '../../../lib/settings';
+import { OPEN_STATUSES } from '../../assignment.service';
+import { cancelScheduledActions, enqueueScheduledAction } from '../queue';
+import { registerJob, registerSystemHandler, registerWorkflow } from '../registry';
+import { processEvent, isRuleActive } from '../rulesEngine';
+import { loadRefs } from '../context';
+import { resolveChannels, sendForCtx } from '../actions';
+import { automationActivity } from '../staff';
+import { addDaysToKey, dateKey } from '../time';
+import { registerDailyScan } from '../daily';
+import type { ExecCtx, JobOutcome } from '../types';
+
+const TERMINAL: EnquiryStatus[] = ['BOOKED', 'LOST', 'NOT_INTERESTED', 'INVALID'];
+
+// ───────────── invariants: cancel stale jobs ─────────────
+
+/** A customer reply stops every pending quote drip on their open enquiries. */
+registerSystemHandler('MESSAGE_RECEIVED', async (ctx) => {
+  if (!ctx.customerId) return;
+  const open = await prisma.enquiry.findMany({ where: { customerId: ctx.customerId, deletedAt: null, status: { in: [...OPEN_STATUSES] } }, select: { id: true } });
+  for (const e of open) await cancelScheduledActions({ entityType: 'Enquiry', entityId: e.id, actionTypes: ['QUOTE_DRIP'], reason: 'Customer replied' });
+});
+
+/** A status change stops drips (except the move into QUOTE_SENT that starts them); a closed lead stops everything. */
+registerSystemHandler('ENQUIRY_STATUS_CHANGED', async (ctx, facts) => {
+  if (!ctx.enquiryId) return;
+  const to = String(facts.statusTo ?? '');
+  const from = String(facts.statusFrom ?? '');
+  if (TERMINAL.includes(to as EnquiryStatus)) {
+    await cancelScheduledActions({ entityType: 'Enquiry', entityId: ctx.enquiryId, reason: `Enquiry moved to ${to}` });
+    return;
+  }
+  if (to !== 'QUOTE_SENT') await cancelScheduledActions({ entityType: 'Enquiry', entityId: ctx.enquiryId, actionTypes: ['QUOTE_DRIP'], reason: `Status ${from} → ${to}` });
+});
+
+// ───────────── quotation drip ─────────────
+
+function dripTemplate(index: number) {
+  return index === 0 ? 'quote_drip_day1' : index === 1 ? 'quote_drip_day3' : 'quote_drip_day7';
+}
+
+registerWorkflow('scheduleQuoteDrip', async (_p, ctx) => {
+  if (!ctx.quotationId) return { status: 'SKIPPED', summary: 'No quotation' };
+  const q = await prisma.quotation.findUnique({ where: { id: ctx.quotationId } });
+  if (!q || q.deletedAt || !['SENT', 'VIEWED'].includes(q.status)) return { status: 'SKIPPED', summary: 'Quotation is not open' };
+  // a new version replaces the previous version's drip
+  const replaced = await cancelScheduledActions({ entityType: 'Enquiry', entityId: q.enquiryId, actionTypes: ['QUOTE_DRIP'], exceptKeyPrefix: `drip:quote:${q.id}:`, reason: `Superseded by ${q.code} v${q.version}` });
+  const { drip } = await getSetting('automation');
+  const base = q.sentAt ?? new Date();
+  const days = [...new Set(drip.quoteFollowUpDays.map(Number).filter((d) => d > 0 && d < 90))].sort((a, b) => a - b);
+  let n = 0;
+  for (const [i, d] of days.entries()) {
+    const { created } = await enqueueScheduledAction({
+      key: `drip:quote:${q.id}:day${d}`,
+      actionType: 'QUOTE_DRIP',
+      entityType: 'Enquiry',
+      entityId: q.enquiryId,
+      ruleId: ctx.rule?.id,
+      runAt: new Date(base.getTime() + d * 86_400_000),
+      payload: { trigger: 'QUOTATION_SENT', quotationId: q.id, day: d, template: dripTemplate(i) },
+    });
+    if (created) n++;
+  }
+  return { status: n || replaced ? 'DONE' : 'SKIPPED', summary: `Drip scheduled: day ${days.join(', ')}${replaced ? ` (replaced ${replaced} from an older version)` : ''}` };
+});
+
+registerJob('QUOTE_DRIP', async (sa, opts): Promise<JobOutcome> => {
+  const p = sa.payload as { quotationId: string; day: number; template: string };
+  const q = await prisma.quotation.findUnique({ where: { id: p.quotationId }, include: { enquiry: true } });
+  const skip = (summary: string): JobOutcome => ({ status: 'SKIPPED', summary: `Drip day ${p.day}: ${summary}`, trigger: 'QUOTATION_SENT' });
+  if (!q || q.deletedAt) return skip('quotation deleted');
+  if (!['SENT', 'VIEWED'].includes(q.status)) return skip(`quotation is ${q.status.toLowerCase()}`);
+  if (q.validUntil && q.validUntil < new Date()) return skip('quotation expired');
+  if (!['QUOTE_SENT', 'NEGOTIATION'].includes(q.enquiry.status)) return skip(`enquiry is ${q.enquiry.status.toLowerCase().replace(/_/g, ' ')}`);
+  const newer = await prisma.quotation.findFirst({ where: { enquiryId: q.enquiryId, version: { gt: q.version }, deletedAt: null, status: { not: 'DRAFT' } } });
+  if (newer) return skip(`a newer version (v${newer.version}) was sent`);
+  if (q.enquiry.customerId && q.sentAt) {
+    const replied = await prisma.message.findFirst({ where: { direction: 'INBOUND', createdAt: { gt: q.sentAt }, conversation: { customerId: q.enquiry.customerId } }, select: { id: true } });
+    if (replied) return skip('customer replied');
+  }
+  const ctx: ExecCtx = { entityType: 'Enquiry', entityId: q.enquiryId, enquiryId: q.enquiryId, quotationId: q.id, customerId: q.enquiry.customerId, trigger: 'QUOTATION_SENT', rule: null, dryRun: opts.dryRun, facts: {}, scheduledActionId: sa.id, idempotencyKey: sa.idempotencyKey };
+  const l = await loadRefs({ quotationId: q.id });
+  const { originChannel } = await import('../facts');
+  const channels = resolveChannels('ORIGIN', await originChannel(l.enquiry, l.customer));
+  const out = await sendForCtx(ctx, { template: p.template, channels, category: 'SERVICE' }, l);
+  const status = out.status === 'DONE' ? 'SUCCESS' : out.status === 'DRY_RUN' ? 'DRY_RUN' : out.status === 'NOT_SENT' ? 'FAILED' : 'SKIPPED';
+  return { status, summary: `Drip day ${p.day}: ${out.summary}`, details: out.details, trigger: 'QUOTATION_SENT' };
+});
+
+// ───────────── missing phone: ask once, capture the reply ─────────────
+
+registerWorkflow('askPhone', async (_p, ctx) => {
+  const l = await loadRefs({ enquiryId: ctx.enquiryId, customerId: ctx.customerId });
+  if (!l.customer || !l.enquiry) return { status: 'SKIPPED', summary: 'No enquiry / customer' };
+  if (l.customer.phone || l.customer.whatsapp) return { status: 'SKIPPED', summary: 'Customer already has a phone number' };
+  if (l.enquiry.phoneRequestedAt) return { status: 'SKIPPED', summary: 'Phone number already requested' };
+  const origin = String(ctx.facts.originChannel ?? '');
+  if (!['INSTAGRAM', 'MESSENGER', 'EMAIL'].includes(origin)) return { status: 'SKIPPED', summary: 'Not a social / email enquiry' };
+  const out = await sendForCtx(ctx, { template: 'ask_phone', channels: [origin as 'INSTAGRAM'], category: 'SERVICE', respectQuietHours: false }, l);
+  if (out.status === 'DONE') await prisma.enquiry.update({ where: { id: l.enquiry.id }, data: { phoneRequestedAt: new Date() } });
+  return out;
+});
+
+const PHONE_IN_TEXT = /(?:\+?\d[\d\s().-]{8,16}\d)/g;
+
+/** Finds a phone number in a reply, normalises it, and attaches / merges it safely. */
+export async function capturePhoneFromText(customerId: string, text: string) {
+  const { normalizePhone } = await import('../../../lib/phone');
+  const candidates = text.match(PHONE_IN_TEXT) ?? [];
+  const phone = candidates.map((c) => normalizePhone(c)).find((x): x is string => !!x);
+  if (!phone) return null;
+  const me = await prisma.customer.findUnique({ where: { id: customerId } });
+  if (!me || me.phone || me.whatsapp) return null;
+  const existing = await prisma.customer.findFirst({ where: { OR: [{ phone }, { whatsapp: phone }], id: { not: customerId } } });
+  if (!existing) {
+    await prisma.customer.update({ where: { id: customerId }, data: { phone, whatsapp: phone } });
+    await automationActivity({ title: `Phone number ${phone} captured from the customer's reply`, customerId });
+    return { phone, mergedInto: null as string | null };
+  }
+  const { mergeCustomerInto } = await import('../merge');
+  await mergeCustomerInto(customerId, existing.id);
+  return { phone, mergedInto: existing.id };
+}
+
+registerSystemHandler('MESSAGE_RECEIVED', async (ctx, facts) => {
+  // raw text lives only in memory (ctx.facts); stored facts are PII-redacted
+  const raw = ctx.facts?.rawText;
+  if (!ctx.customerId || typeof raw !== 'string' || facts.hasPhone) return;
+  if (!(await isRuleActive('sales.ask_phone'))) return;
+  const r = await capturePhoneFromText(ctx.customerId, raw);
+  if (r) facts.hasPhone = true;
+});
+
+// ───────────── cold leads ─────────────
+
+registerWorkflow('archiveLead', async (_p, ctx) => {
+  if (!ctx.enquiryId) return { status: 'SKIPPED', summary: 'No enquiry' };
+  const e = await prisma.enquiry.findUnique({ where: { id: ctx.enquiryId } });
+  if (!e || !OPEN_STATUSES.includes(e.status as (typeof OPEN_STATUSES)[number])) return { status: 'SKIPPED', summary: 'Enquiry is no longer open' };
+  if (ctx.dryRun) return { status: 'DRY_RUN', summary: `Dry run: would archive ${e.code} as lost (not reachable)` };
+  const { changeStatus } = await import('../../enquiry.service');
+  await changeStatus(e.id, 'LOST', null, { lostReason: 'NOT_REACHABLE', lostNote: 'Auto-archived: no response after the revival message' });
+  return { status: 'DONE', summary: `${e.code} archived as lost (no response)` };
+});
+
+// ───────────── scanners (called from jobs/index.ts) ─────────────
+
+export async function scanQuotationExpiry() {
+  const a = await getSetting('automation');
+  if (!a.enabled) return;
+  const until = new Date(Date.now() + a.quoteExpiryReminderHours * 3_600_000);
+  const quotes = await prisma.quotation.findMany({
+    where: { deletedAt: null, status: { in: ['SENT', 'VIEWED'] }, validUntil: { gt: new Date(), lte: until }, enquiry: { deletedAt: null, status: { in: ['QUOTE_SENT', 'NEGOTIATION', 'ADVANCE_PENDING'] } } },
+    select: { id: true, enquiryId: true, validUntil: true, enquiry: { select: { customerId: true } } },
+    take: 100,
+  });
+  for (const q of quotes) {
+    await processEvent('QUOTATION_EXPIRING', { entityType: 'Quotation', entityId: q.id, quotationId: q.id, enquiryId: q.enquiryId, customerId: q.enquiry.customerId, dedupeKey: `${q.id}:${q.validUntil!.toISOString()}` });
+  }
+}
+
+export async function scanUntouchedEscalations() {
+  const a = await getSetting('automation');
+  if (!a.enabled) return;
+  const h = Math.max(1, a.drip.untouchedEscalateHours);
+  const now = Date.now();
+  const leads = await prisma.enquiry.findMany({
+    where: {
+      deletedAt: null,
+      isStub: false,
+      status: { in: [...OPEN_STATUSES] },
+      assignedToId: { not: null },
+      lastActivityAt: { lt: new Date(now - h * 3_600_000) },
+      createdAt: { gt: new Date(now - 30 * 86_400_000) },
+      OR: [{ nextFollowUpAt: null }, { nextFollowUpAt: { lt: new Date() } }],
+    },
+    select: { id: true, customerId: true, lastActivityAt: true },
+    orderBy: { lastActivityAt: 'asc' },
+    take: 50,
+  });
+  for (const e of leads) {
+    const hours = (now - e.lastActivityAt.getTime()) / 3_600_000;
+    const stage = hours >= 2 * h ? 'reassign' : 'escalate';
+    await processEvent('ENQUIRY_UNTOUCHED', { entityType: 'Enquiry', entityId: e.id, enquiryId: e.id, customerId: e.customerId, dedupeKey: `${e.id}:${e.lastActivityAt.getTime()}:${stage}`, facts: { stage, hoursUntouched: Math.round(hours) } });
+  }
+}
+
+/** Daily: revival message for leads gone quiet, archive the ones still silent, seasonal re-engagement. */
+export async function scanColdLeads() {
+  const a = await getSetting('automation');
+  const days = Math.max(3, a.drip.coldLeadArchiveDays);
+  const cutoff = new Date(Date.now() - days * 86_400_000);
+  const cold = await prisma.enquiry.findMany({
+    where: { deletedAt: null, isStub: false, status: { in: ['CONTACTED', 'REQUIREMENT_GATHERED', 'QUOTE_SENT', 'NEGOTIATION'] }, lastActivityAt: { lt: cutoff }, customerId: { not: null } },
+    select: { id: true, customerId: true, lastActivityAt: true },
+    take: 200,
+  });
+  for (const e of cold) {
+    const revival = await prisma.scheduledAction.findFirst({ where: { idempotencyKey: { startsWith: `rule:sales.cold_revival:cold:${e.id}:` }, status: 'COMPLETED' }, orderBy: { completedAt: 'desc' } });
+    if (!revival) {
+      await processEvent('SCHEDULED_DAILY', { entityType: 'Enquiry', entityId: e.id, enquiryId: e.id, customerId: e.customerId, dedupeKey: `cold:${e.id}:${e.lastActivityAt.getTime()}`, facts: { scan: 'cold_revival' } });
+    } else if (revival.completedAt && revival.completedAt < new Date(Date.now() - 7 * 86_400_000) && e.lastActivityAt < revival.completedAt) {
+      await processEvent('SCHEDULED_DAILY', { entityType: 'Enquiry', entityId: e.id, enquiryId: e.id, customerId: e.customerId, dedupeKey: `archive:${e.id}`, facts: { scan: 'cold_archive' } });
+    }
+  }
+  // seasonal re-engagement: plans postponed to next month
+  const nextMonth = addDaysToKey(`${dateKey(new Date()).slice(0, 7)}-01`, 32).slice(0, 7);
+  const postponed = await prisma.enquiry.findMany({ where: { deletedAt: null, status: 'LOST', lostReason: 'PLAN_POSTPONED', travelMonth: nextMonth, customerId: { not: null } }, select: { id: true, customerId: true }, take: 200 });
+  for (const e of postponed) {
+    await processEvent('SCHEDULED_DAILY', { entityType: 'Enquiry', entityId: e.id, enquiryId: e.id, customerId: e.customerId, dedupeKey: `reengage:${e.id}:${nextMonth}`, facts: { scan: 'seasonal_reengage', travelMonth: nextMonth } });
+  }
+}
+
+registerDailyScan({ name: 'cold_leads', time: '10:00', run: async () => void (await scanColdLeads()) });

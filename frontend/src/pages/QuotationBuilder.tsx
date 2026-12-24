@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, Copy, FileText, Mail, MessageCircle, Plus, Send, Trash2, X, CalendarCheck, ArrowUp, ArrowDown } from 'lucide-react';
+import { ArrowLeft, Check, Copy, FileText, Mail, MessageCircle, Plus, Send, Trash2, X, CalendarCheck, ArrowUp, ArrowDown, Sparkles } from 'lucide-react';
 import { api, openFile } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, opsUsers } from '../hooks/useLookups';
@@ -134,6 +134,7 @@ function Builder({ q, initial, priceNote }: { q: any | null; initial: Draft; pri
   const [calcErr, setCalcErr] = useState<unknown>(null);
   const [sendOpen, setSendOpen] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const editable = can('quotation.manage') && (!q || q.status === 'DRAFT');
   const { data: lookups } = useLookups();
   const packages = useQuery<any[]>({ queryKey: ['packages', 'active'], queryFn: () => api.get('/catalogue/packages?active=true') });
@@ -231,6 +232,11 @@ function Builder({ q, initial, priceNote }: { q: any | null; initial: Draft; pri
                 <FileText className="h-4 w-4" /> {q.itinerary?.uploadedFile ? 'Download file' : 'PDF'}
               </button>
             )}
+            {!q && can('quotation.manage') && (
+              <button className="btn-outline btn-sm text-saffron-700" onClick={() => setAiOpen(true)} title="Draft Budget / Standard / Premium options for this enquiry">
+                <Sparkles className="h-4 w-4" /> AI draft quote
+              </button>
+            )}
             {editable && (
               <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate()}>
                 {save.isPending ? 'Saving…' : q ? 'Save draft' : 'Create quotation'}
@@ -240,6 +246,7 @@ function Builder({ q, initial, priceNote }: { q: any | null; initial: Draft; pri
         }
       />
 
+      {aiOpen && <AiDraftModal enquiryId={d.enquiryId} packageId={d.packageId} packages={packages.data ?? []} onClose={() => setAiOpen(false)} />}
       {q && (
         <div className="card mb-5 flex flex-wrap items-center gap-2 p-3">
           {q.approvalStatus === 'PENDING' && (
@@ -724,6 +731,96 @@ function ConvertToBooking({ q, opsList, onClose }: { q: any; opsList: { id: stri
           )}
         </div>
       </div>
+    </Modal>
+  );
+}
+
+/** AI (or catalogue) drafts 1–3 priced DRAFT versions; nothing is sent – the consultant reviews each one. */
+function AiDraftModal({ enquiryId, packageId, packages, onClose }: { enquiryId: string; packageId?: string | null; packages: any[]; onClose: () => void }) {
+  const toast = useToast();
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const [tiers, setTiers] = useState(true);
+  const [pkg, setPkg] = useState(packageId ?? '');
+  const [instructions, setInstructions] = useState('');
+  const [out, setOut] = useState<any>(null);
+  const run = useMutation({
+    mutationFn: () => api.post<any>('/quotations/ai-draft', { enquiryId, tiers, packageId: pkg || undefined, instructions: instructions.trim() || undefined, save: true }),
+    onSuccess: (r) => {
+      setOut(r);
+      qc.invalidateQueries({ queryKey: ['enquiry', enquiryId] });
+      toast.success(`${r.quotations.length} draft${r.quotations.length === 1 ? '' : 's'} created (${r.source === 'ai' ? 'AI' : 'catalogue prices'})`);
+    },
+    onError: toast.error,
+  });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="AI draft quote"
+      footer={
+        out ? (
+          <button className="btn-outline btn-sm" onClick={onClose}>
+            Close
+          </button>
+        ) : (
+          <>
+            <button className="btn-outline btn-sm" onClick={onClose}>
+              Cancel
+            </button>
+            <button className="btn-primary btn-sm" disabled={run.isPending} onClick={() => run.mutate()}>
+              <Sparkles className="h-4 w-4" /> {run.isPending ? 'Drafting…' : 'Create drafts'}
+            </button>
+          </>
+        )
+      }
+    >
+      {out ? (
+        <div className="space-y-3 text-sm">
+          {out.source !== 'ai' && <Notice>Gemini was not used{out.aiReason ? ` (${out.aiReason})` : ''} – drafts are priced from the package catalogue.</Notice>}
+          {(out.warnings ?? []).map((w: string, i: number) => (
+            <Notice key={i} tone="warn">
+              {w}
+            </Notice>
+          ))}
+          <ul className="divide-y divide-ink-line rounded-xl border border-ink-line">
+            {out.quotations.map((x: any) => (
+              <li key={x.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                <span className="min-w-0 truncate">
+                  <b>{x.title}</b> <span className="text-xs text-ink-muted">v{x.version}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  {inr(Number(x.grandTotal))}
+                  <button
+                    className="btn-ghost btn-sm"
+                    onClick={() => {
+                      onClose();
+                      nav(`/quotations/${x.id}`);
+                    }}
+                  >
+                    Review
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-ink-muted">All drafts stay in DRAFT – check hotels, prices and dates before sending.</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <Notice>Builds draft options from the enquiry and our package catalogue. Prices come from the CRM pricing engine; nothing is sent to the customer.</Notice>
+          <Field label="Base package (optional)">
+            <Select value={pkg} onChange={(e) => setPkg(e.target.value)} placeholder="Let AI choose from the catalogue" options={packages.map((p) => [p.id, p.name] as const)} />
+          </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={tiers} onChange={(e) => setTiers(e.target.checked)} /> Three options: Budget / Standard / Premium
+          </label>
+          <Field label="Notes for the draft (optional)">
+            <Textarea rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="e.g. senior citizens, need helicopter for Kedarnath, veg meals" />
+          </Field>
+          {!!run.error && <ErrorBox error={run.error} />}
+        </div>
+      )}
     </Modal>
   );
 }

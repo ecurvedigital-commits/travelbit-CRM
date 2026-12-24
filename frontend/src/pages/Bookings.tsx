@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Plus } from 'lucide-react';
+import { Download, Megaphone, Plus } from 'lucide-react';
 import { api, openFile, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { CreateBookingModal } from '../components/CreateBookingModal';
+import { BroadcastModal } from '../components/BroadcastModal';
 import { Card, Empty, ErrorBox, Loading, PageHeader, Pagination, useToast } from '../components/ui';
 import { BookingStatus, PaymentStatus } from '../components/StatusChip';
 import { date, inr } from '../utils/format';
@@ -17,6 +18,7 @@ export default function Bookings() {
   const [f, setF] = useState({ q: '', status: '', paymentStatus: '', from: '', to: '', outstanding: '' });
   const [page, setPage] = useState(1);
   const [addOpen, setAddOpen] = useState(false);
+  const [alertOpen, setAlertOpen] = useState(false);
   const query = qs({ ...f, page, pageSize: 25 });
   const { data, isLoading, error } = useQuery<any>({ queryKey: ['bookings', query], queryFn: () => api.get(`/bookings${query}`), placeholderData: (p: any) => p });
   const bookedLeads = useQuery<any>({
@@ -32,12 +34,18 @@ export default function Bookings() {
   };
   return (
     <div>
+      {alertOpen && <BroadcastModal onClose={() => setAlertOpen(false)} />}
       <PageHeader
         eyebrow="Operations"
         title="Bookings"
         subtitle="Confirmed trips, services, vouchers and balances."
         actions={
           <div className="flex items-center gap-2">
+            {can('automation.manage', 'booking.operations') && (
+              <button className="btn-outline btn-sm" onClick={() => setAlertOpen(true)} title="Weather, route or strike alert to travellers">
+                <Megaphone className="h-4 w-4" /> Traveller alert
+              </button>
+            )}
             {can('booking.manage') && (
               <button className="btn-primary btn-sm" onClick={() => setAddOpen(true)}>
                 <Plus className="h-4 w-4" /> New booking

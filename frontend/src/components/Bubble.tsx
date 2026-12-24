@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { ExternalLink, FileText, Mail, MessageCircle, Phone, StickyNote } from 'lucide-react';
+import { ExternalLink, FileText, Mail, MessageCircle, Phone, Sparkles, StickyNote } from 'lucide-react';
 import { StatusPill } from './StatusChip';
 import { dateTime } from '../utils/format';
 
@@ -69,7 +69,7 @@ function AttachmentPreview({ att }: { att: AttachmentItem }) {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export function Bubble({ m, onDelete }: { m: any; onDelete?: (id: string) => void }) {
+export function Bubble({ m, onDelete, onAiParse, aiBusy }: { m: any; onDelete?: (id: string) => void; onAiParse?: (id: string) => void; aiBusy?: boolean }) {
   const rawAtts: AttachmentItem[] = Array.isArray(m.meta?.attachments)
     ? m.meta.attachments.filter((a: any) => a && typeof a === 'object' && typeof a.url === 'string')
     : [];
@@ -120,6 +120,20 @@ export function Bubble({ m, onDelete }: { m: any; onDelete?: (id: string) => voi
         {rawAtts.map((a, i) => (
           <AttachmentPreview key={i} att={a} />
         ))}
+        {m.direction === 'INBOUND' && m.meta?.aiParse && (
+          <div className="mt-1.5 flex items-start gap-1 rounded-lg bg-saffron-50 px-2 py-1 text-[11px] text-saffron-700">
+            <Sparkles className="mt-0.5 h-3 w-3 shrink-0" />
+            <span>
+              AI: {String(m.meta.aiParse.docType ?? '').replace(/_/g, ' ').toLowerCase()} – {m.meta.aiParse.summary}
+              {m.meta.aiParse.approvalId && ' · waiting for approval'}
+            </span>
+          </div>
+        )}
+        {onAiParse && m.direction === 'INBOUND' && rawAtts.some((a) => inferKind(a) !== 'video') && !m.meta?.aiParse && (
+          <button type="button" disabled={aiBusy} onClick={() => onAiParse(m.id)} className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-saffron-50 px-2 py-0.5 text-[11px] font-semibold text-saffron-700 hover:bg-saffron-100 disabled:opacity-50">
+            <Sparkles className="h-3 w-3" /> {aiBusy ? 'Reading…' : 'Read with AI'}
+          </button>
+        )}
         <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] opacity-70">
           {m.sentBy?.name && <span>{m.sentBy.name} ·</span>}
           {dateTime(m.createdAt)}

@@ -46,6 +46,8 @@ export const PERMISSIONS = {
   'settings.manage': 'Edit business settings',
   'settings.system': 'Integrations, API keys and system settings',
   'audit.read': 'View audit log',
+  'automation.read': 'View automations and logs',
+  'automation.manage': 'Configure automation rules, schedules and broadcasts',
 } as const;
 
 export type PermissionKey = keyof typeof PERMISSIONS;
@@ -81,6 +83,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
     'report.read',
     'campaign.manage',
     'settings.read',
+    'automation.read',
   ],
   CONSULTANT: [
     'dashboard.read',

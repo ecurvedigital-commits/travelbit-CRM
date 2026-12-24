@@ -13,6 +13,7 @@ import { logger } from '../lib/logger';
 import { getCredentials } from './registry';
 import { getConversation } from '../services/messaging.service';
 import { handleInboundEmail } from '../services/enquiry.service';
+import { onInboundMessage } from '../services/automation';
 import { emitToStaff } from '../lib/socket';
 
 interface SmtpConfig {
@@ -199,7 +200,7 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
   if (!res) return 'skipped';
   const { customer, createdEnquiry } = res;
   const conv = await getConversation(customer.id, 'EMAIL', fromAddr, account);
-  await prisma.message.create({
+  const stored = await prisma.message.create({
     data: {
       conversationId: conv.id,
       direction: 'INBOUND',
@@ -217,6 +218,8 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
     await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 } } });
   }
   emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: (text || subject).slice(0, 80) });
+  // only fresh mail drives automations (a first sync of an old mailbox must not message anyone)
+  if (Date.now() - createdAt.getTime() < 3_600_000) onInboundMessage({ customerId: customer.id, enquiryId: res.enquiryId, messageId: stored.id, channel: 'EMAIL', text: `${subject}\n${text}`, at: createdAt });
   return createdEnquiry ? 'lead' : 'message';
 }
 

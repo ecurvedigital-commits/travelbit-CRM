@@ -13,6 +13,7 @@ import { OPEN_STATUSES, pickAssignee } from './assignment.service';
 import type { NormalisedSubmission } from './formMapping';
 import { sendWhatsAppText } from '../integrations/whatsapp';
 import { verifyPotentialLead } from '../integrations/leadVerifier';
+import { emitAutomationEvent } from './automation';
 
 export interface Attribution {
   pageUrl?: string;
@@ -102,6 +103,11 @@ export async function findOrCreateCustomer(
   return { customer, created: true };
 }
 
+/** Fast lookup for the Meta 24-hour window (the latest inbound message stays the source of truth). */
+async function touchInbound(customerId: string) {
+  await prisma.customer.update({ where: { id: customerId }, data: { lastInboundAt: new Date() } }).catch(() => undefined);
+}
+
 export interface CreateEnquiryResult {
   enquiryId: string;
   code: string;
@@ -109,12 +115,24 @@ export interface CreateEnquiryResult {
   customerId: string | null;
 }
 
-async function onNewEnquiry(enquiryId: string) {
+/** Inbound message that opened a chat enquiry: lets the welcome reply use the 24-hour window. */
+type InboundHint = { channel: 'WHATSAPP' | 'EMAIL' | 'INSTAGRAM' | 'MESSENGER'; at: Date };
+
+async function onNewEnquiry(enquiryId: string, inbound?: InboundHint) {
   const e = await prisma.enquiry.findUnique({
     where: { id: enquiryId },
     include: { customer: true, destination: true, assignedTo: true },
   });
   if (!e) return;
+  // Built-in automations (welcome / off-hours reply, AI enrichment …): async, never blocks or fails this call.
+  emitAutomationEvent('ENQUIRY_CREATED', {
+    entityType: 'Enquiry',
+    entityId: e.id,
+    enquiryId: e.id,
+    customerId: e.customerId,
+    dedupeKey: e.id,
+    facts: inbound ? { inboundChannel: inbound.channel, inboundAt: inbound.at.toISOString() } : {},
+  });
   emitToStaff('enquiry:new', {
     id: e.id,
     code: e.code,
@@ -335,6 +353,7 @@ export async function handleInboundWhatsApp(phoneE164: string, profileName: stri
     if (!check.valid) return null;
   }
   const { customer, created } = await findOrCreateCustomer({ name: profileName || 'WhatsApp contact', phone: phoneE164 });
+  await touchInbound(customer.id);
   const open = await prisma.enquiry.findFirst({
     where: { customerId: customer.id, status: { in: [...OPEN_STATUSES] }, deletedAt: null },
     orderBy: { createdAt: 'desc' },
@@ -356,11 +375,11 @@ export async function handleInboundWhatsApp(phoneE164: string, profileName: stri
       data: { isStub: false, customerId: customer.id, assignedToId, assignedAt: assignedToId ? new Date() : undefined, createdAt: new Date() },
     });
     await logActivity({ type: 'STUB_MATCHED', title: 'WhatsApp chat matched to website click', enquiryId: stub.id, customerId: customer.id });
-    await onNewEnquiry(stub.id);
+    await onNewEnquiry(stub.id, { channel: 'WHATSAPP', at: new Date() });
     return { customer, enquiryId: stub.id, createdEnquiry: true };
   }
 
-  return createChatEnquiry(customer, created, text, { source: 'WHATSAPP', formName: 'WhatsApp chat', via: 'WhatsApp' });
+  return createChatEnquiry(customer, created, text, { source: 'WHATSAPP', formName: 'WhatsApp chat', via: 'WhatsApp', channel: 'WHATSAPP' });
 }
 
 /** A new enquiry from the first message of a chat (WhatsApp, Messenger or Instagram). */
@@ -368,7 +387,7 @@ async function createChatEnquiry<C extends { id: string }>(
   customer: C,
   created: boolean,
   text: string,
-  opts: { source: EnquirySource; formName: string; via: string },
+  opts: { source: EnquirySource; formName: string; via: string; channel: InboundHint['channel'] },
 ) {
   const destinationSlug = (await import('./formMapping')).detectDestination(text);
   const destination = destinationSlug ? await prisma.destination.findUnique({ where: { slug: destinationSlug } }) : null;
@@ -390,7 +409,7 @@ async function createChatEnquiry<C extends { id: string }>(
     },
   });
   await logActivity({ type: 'CREATED', title: created ? `New contact messaged on ${opts.via}` : `Customer messaged on ${opts.via}`, enquiryId: e.id, customerId: customer.id });
-  await onNewEnquiry(e.id);
+  await onNewEnquiry(e.id, { channel: opts.channel, at: new Date() });
   return { customer, enquiryId: e.id, createdEnquiry: true };
 }
 
@@ -412,12 +431,13 @@ export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', se
     customer = await prisma.customer.create({ data: { name: name || `${channel === 'INSTAGRAM' ? 'Instagram' : 'Facebook'} contact`, tags: [channel === 'INSTAGRAM' ? 'instagram' : 'facebook'] } });
     created = true;
   }
+  await touchInbound(customer.id);
   const open = await prisma.enquiry.findFirst({
     where: { customerId: customer.id, status: { in: [...OPEN_STATUSES] }, deletedAt: null },
     orderBy: { createdAt: 'desc' },
   });
   if (open) return { customer, enquiryId: open.id, createdEnquiry: false };
-  return createChatEnquiry(customer, created, text, { source: channel === 'INSTAGRAM' ? 'INSTAGRAM' : 'FACEBOOK', formName: channel === 'INSTAGRAM' ? 'Instagram DM' : 'Messenger chat', via });
+  return createChatEnquiry(customer, created, text, { source: channel === 'INSTAGRAM' ? 'INSTAGRAM' : 'FACEBOOK', formName: channel === 'INSTAGRAM' ? 'Instagram DM' : 'Messenger chat', via, channel });
 }
 
 /**
@@ -438,6 +458,7 @@ export async function handleInboundEmail(fromEmail: string, name: string | undef
     customer = await prisma.customer.create({ data: { name: name || fromEmail.split('@')[0], email: fromEmail, tags: ['email'] } });
     created = true;
   }
+  await touchInbound(customer.id);
   const open = await prisma.enquiry.findFirst({
     where: { customerId: customer.id, status: { in: [...OPEN_STATUSES] }, deletedAt: null },
     orderBy: { createdAt: 'desc' },
@@ -447,7 +468,7 @@ export async function handleInboundEmail(fromEmail: string, name: string | undef
     const check = await verifyPotentialLead({ channel: 'EMAIL', senderName: name, email: fromEmail, subject, text });
     if (!check.valid) return null;
   }
-  return createChatEnquiry(customer, created, `${subject}\n\n${text}`.trim(), { source: 'EMAIL', formName: 'Email', via: 'email' });
+  return createChatEnquiry(customer, created, `${subject}\n\n${text}`.trim(), { source: 'EMAIL', formName: 'Email', via: 'email', channel: 'EMAIL' });
 }
 
 const TERMINAL: EnquiryStatus[] = ['LOST', 'NOT_INTERESTED', 'INVALID'];
@@ -480,6 +501,15 @@ export async function changeStatus(
     meta: { from: e.status, to: status, lostReason: extra.lostReason, lostNote: extra.lostNote },
   });
   emitToStaff('enquiry:updated', { id: enquiryId, status });
+  emitAutomationEvent('ENQUIRY_STATUS_CHANGED', {
+    entityType: 'Enquiry',
+    entityId: enquiryId,
+    enquiryId,
+    customerId: e.customerId,
+    actorUserId: userId,
+    dedupeKey: `${enquiryId}:${e.status}>${status}:${Math.floor(Date.now() / 60_000)}`,
+    facts: { statusFrom: e.status, statusTo: status, statusLabel: status.replace(/_/g, ' ').toLowerCase() },
+  });
   if (status === 'QUOTE_SENT') await (await import('./quotation.service')).ensureQuotationForQuoteSent(enquiryId, userId);
   if (status === 'BOOKED') await (await import('./booking.service')).ensureBookingForEnquiry(enquiryId, userId);
   return updated;

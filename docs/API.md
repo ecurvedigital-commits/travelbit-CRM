@@ -123,6 +123,37 @@ Interactive documentation (OpenAPI / Swagger) is served by the API at **`/api/do
 
 `/enquiries-by/:dimension` (source | form | page | campaign | departure-city) · `/campaigns` · `/consultants` · `/packages` · `/collections` · `/outstanding` · `/response-sla` · `/lost-reasons` · `/char-dham-season` · `/repeat-customers`
 
+## Automations – `/api/automations`
+
+Built-in rules engine with a persistent queue (`ScheduledAction`, unique idempotency key), a run log (`AutomationRun`) and human approvals (`AutomationApproval`). Every send respects marketing consent and opt-out, the Meta 24-hour window, quiet hours (21:30–08:30 IST) and rate caps. A send is marked `SENT` only after the provider accepts it.
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | /overview · /settings · /catalog · /rules · /rules/:id · /runs · /scheduled | automation.read |
+| PUT | /controls `{enabled, dryRun}` · /settings (partial, validated) | automation.manage |
+| POST/PATCH/DELETE | /rules · /rules/:id (built-in rules keep their trigger and cannot be deleted) | automation.manage |
+| POST | /rules/:id/test `{enquiryId?, bookingId?, customerId?, quotationId?, facts?}` (no side effects) | automation.read |
+| POST | /runs/:id/retry · /scheduled/:id/cancel · /scheduled/:id/run-now | automation.manage |
+| GET | /approvals `?status=&kind=&entityId=` | automation.read, or the domain permission below |
+| POST | /approvals/:id/approve · /approvals/:id/reject `{note?, edits?}` | automation.manage, or the domain permission: PAYMENT_SUGGESTION → payment.manage · INVOICE_ISSUE → invoice.manage / payment.manage · TRAVELLER_ID_SUGGESTION, SUPPLIER_REQUEST → booking.operations · OUTBOUND_MESSAGE → enquiry.assign |
+| POST | /digest/send-now `{kind: morning\|evening, preview}` | automation.manage |
+| POST | /broadcast `{filter: {bookingIds?, destinationId?, packageId?, startFrom?, startTo?, onTripOnly?}, message, channels, urgent, preview=true}` | automation.manage or booking.operations |
+| GET | /ai/status → `{available, reason, model, features}` | any signed-in user |
+
+Related endpoints on other modules:
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | /api/enquiries/:id/ai-analyze `{extract, score, apply}` | Extracts requirements with AI and scores the lead HOT/WARM/COLD. Without Gemini, scoring uses rules only. Needs enquiry.update. |
+| GET | /api/enquiries/:id/automations | Pending drips and reminders, plus recent runs |
+| POST | /api/quotations/ai-draft `{enquiryId, tiers=true, packageId?, instructions?, save=true}` | 1 or 3 DRAFT versions, priced by the CRM engine. Falls back to catalogue prices without AI. Never sent automatically. |
+| GET | /api/bookings/:id/automations | Trip messages, runs and approvals for a booking |
+| POST | /api/bookings/:id/services/:sid/request-supplier `{note?}` | Sends the supplier request now and sets `supplierRequestedAt` |
+| POST | /api/inbox/customers/:customerId/ai-replies · /api/inbox/conversations/:id/ai-replies | Up to 3 reply drafts, which the consultant edits and sends |
+| POST | /api/inbox/messages/:id/ai-parse | Reads an inbound image, PDF or voice note. Payment screenshots and ID proofs become approvals; only the last 4 digits of an ID are stored. |
+
+The customer thread (`GET /api/inbox/customers/:id/thread`) also returns `serviceWindow: { WHATSAPP|INSTAGRAM|MESSENGER: { open, expiresAt, lastInboundAt } }`. `PUT /api/settings/automation` accepts the same validated body as `PUT /api/automations/settings`.
+
 ## Settings – `/api/settings`
 
 | Method | Path | Permission |

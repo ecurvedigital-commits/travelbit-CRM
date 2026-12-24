@@ -58,7 +58,7 @@ export const PROVIDER_FIELDS: Record<Provider, FieldDef[]> = {
     { key: 'from', label: 'From address (e.g. TravelBit Holidays <travelbitholidays@gmail.com>)' },
   ],
   automation: [
-    { key: 'geminiApiKey', label: 'Gemini API Key (free AI lead filter, optional)', secret: true, optional: true },
+    { key: 'geminiApiKey', label: 'Gemini API Key (optional: AI lead filter, scoring, reply copilot, draft quotes, attachment reading)', secret: true, optional: true },
     { key: 'inboundSecret', label: 'Webhook secret (for FastAPI / n8n X-TB-Webhook-Secret)', secret: true, optional: true },
     { key: 'verifyUrl', label: 'Lead Verification URL (FastAPI / n8n POST endpoint, optional)', optional: true },
     { key: 'outboundUrl', label: 'Outbound n8n / FastAPI Webhook URL (optional)', optional: true },

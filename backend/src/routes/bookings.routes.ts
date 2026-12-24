@@ -17,9 +17,18 @@ import { changeStatus } from '../services/enquiry.service';
 import { manifestPdf, voucherPdf, quotationPdf } from '../pdf/documents';
 import { renderTemplate, sendEmailToCustomer, sendWhatsAppToCustomer } from '../services/messaging.service';
 import { requestReview } from '../services/review.service';
+import { cancelScheduledActions, emitAutomationEvent } from '../services/automation';
+import { requestSupplierNow } from '../services/automation/workflows/operations';
 
 const r = Router();
 r.use(requirePermission('booking.read'));
+
+/** Operations checklist, pre-trip messages and payment reminders start from here. */
+const bookingConfirmed = (b: { id: string; customerId: string; enquiryId: string | null }, userId: string) =>
+  emitAutomationEvent('BOOKING_CONFIRMED', { entityType: 'Booking', entityId: b.id, bookingId: b.id, customerId: b.customerId, enquiryId: b.enquiryId, actorUserId: userId, dedupeKey: b.id });
+const serviceAdded = (s: { id: string; bookingId: string; supplierId: string | null; type: string }, b: { customerId: string; enquiryId: string | null }, userId: string) =>
+  s.supplierId &&
+  emitAutomationEvent('BOOKING_SERVICE_ADDED', { entityType: 'BookingService', entityId: s.id, serviceId: s.id, bookingId: s.bookingId, customerId: b.customerId, enquiryId: b.enquiryId, actorUserId: userId, dedupeKey: `${s.id}:${s.supplierId}`, facts: { hasSupplier: true, serviceType: s.type } });
 
 const SERVICE = z.enum(['HOTEL', 'TRANSPORT', 'DARSHAN_PASS', 'HELICOPTER', 'GUIDE', 'PERMIT', 'MEALS', 'ACTIVITY', 'GONDOLA', 'HOUSEBOAT', 'FLIGHT', 'TRAIN', 'INSURANCE', 'OTHER']);
 const OPS_TYPES = new Set(['HOTEL', 'TRANSPORT', 'DARSHAN_PASS', 'HELICOPTER', 'GUIDE', 'GONDOLA', 'HOUSEBOAT', 'PERMIT', 'ACTIVITY', 'FLIGHT', 'TRAIN']);
@@ -155,6 +164,7 @@ const createBookingSchema = z.object({
   pickupTime: z.string().max(40).optional().nullable(),
   opsUserId: z.string().optional().nullable(),
   notes: z.string().max(4000).optional().nullable(),
+  balanceDueDate: z.coerce.date().optional().nullable(),
 });
 
 /** Manually create a booking (from an enquiry or customer). */
@@ -191,6 +201,7 @@ r.post(
           pickupPoint: b.pickupPoint || null,
           pickupTime: b.pickupTime || null,
           notes: b.notes || null,
+          balanceDueDate: b.balanceDueDate ?? null,
         },
       });
       if (enq && enq.status !== 'BOOKED') {
@@ -200,6 +211,9 @@ r.post(
       return created;
     });
     await audit(req, 'CREATE', 'Booking', booking.id, { code: booking.code, totalAmount: b.totalAmount });
+    bookingConfirmed(booking, req.user!.id);
+    if (enq && enq.status !== 'BOOKED')
+      emitAutomationEvent('ENQUIRY_STATUS_CHANGED', { entityType: 'Enquiry', entityId: enq.id, enquiryId: enq.id, customerId, dedupeKey: `${enq.id}:${enq.status}>BOOKED:${booking.id}`, facts: { statusFrom: enq.status, statusTo: 'BOOKED' } });
     res.status(201).json(serialize(booking));
   }),
 );
@@ -264,6 +278,9 @@ r.post(
     await changeStatus(q.enquiryId, 'BOOKED', req.user!.id);
     await logActivity({ type: 'BOOKING_CREATED', title: `Booking ${booking.code} confirmed from ${q.code} v${q.version}`, enquiryId: q.enquiryId, bookingId: booking.id, customerId: booking.customerId, userId: req.user!.id });
     if (b.opsUserId) await notify(b.opsUserId, { type: 'BOOKING_ASSIGNED', title: `New booking ${booking.code} – ${booking.title}`, link: `/bookings/${booking.id}` });
+    bookingConfirmed(booking, req.user!.id);
+    const withServices = await prisma.bookingService.findMany({ where: { bookingId: booking.id, supplierId: { not: null } }, select: { id: true, bookingId: true, supplierId: true, type: true } });
+    for (const s of withServices) serviceAdded(s, booking, req.user!.id);
     res.status(201).json(serialize(booking));
   }),
 );
@@ -281,6 +298,8 @@ const patchSchema = z.object({
   emergencyContactPhone: z.string().max(30).nullable().optional(),
   notes: z.string().max(4000).nullable().optional(),
   totalAmount: z.coerce.number().min(0).optional(),
+  /** when the balance is due (payment reminders count back from it; default: 15 days before travel) */
+  balanceDueDate: z.coerce.date().nullable().optional(),
 });
 
 r.patch(
@@ -311,6 +330,7 @@ r.post(
     const updated = await prisma.booking.update({ where: { id: b.id }, data: { status: req.body.status } });
     await logActivity({ type: 'BOOKING_STATUS', title: `Booking status: ${b.status.replace('_', ' ')} → ${req.body.status.replace('_', ' ')}`, bookingId: b.id, customerId: b.customerId, userId: req.user!.id });
     if (req.body.status === 'COMPLETED') await requestReview(b.id).catch(() => undefined);
+    emitAutomationEvent('BOOKING_STATUS_CHANGED', { entityType: 'Booking', entityId: b.id, bookingId: b.id, customerId: b.customerId, enquiryId: b.enquiryId, actorUserId: req.user!.id, dedupeKey: `${b.id}:${b.status}>${req.body.status}:${Math.floor(Date.now() / 60_000)}`, facts: { statusFrom: b.status, statusTo: req.body.status } });
     res.json(serialize(updated));
   }),
 );
@@ -345,6 +365,9 @@ r.post(
     await logActivity({ type: 'BOOKING_CANCELLED', title: `Booking cancelled – charge ₹${charge.toLocaleString('en-IN')}, refundable ₹${refundable.toLocaleString('en-IN')}`, bookingId: b.id, customerId: b.customerId, userId: req.user!.id, meta: { reason: req.body.reason, daysBefore: calc.daysBefore } });
     const accounts = await prisma.user.findMany({ where: { isActive: true, role: { key: 'ACCOUNTS' } }, select: { id: true } });
     if (refundable > 0) for (const a of accounts) await notify(a.id, { type: 'REFUND_PENDING', title: `Refund pending for ${b.code}: ₹${refundable.toLocaleString('en-IN')}`, link: `/bookings/${b.id}` });
+    // nothing more goes out for a cancelled trip (pre-trip messages, payment reminders, supplier requests)
+    await cancelScheduledActions({ entityType: 'Booking', entityId: b.id, reason: 'Booking cancelled' });
+    emitAutomationEvent('BOOKING_STATUS_CHANGED', { entityType: 'Booking', entityId: b.id, bookingId: b.id, customerId: b.customerId, enquiryId: b.enquiryId, actorUserId: req.user!.id, dedupeKey: `${b.id}:cancel`, facts: { statusFrom: b.status, statusTo: 'CANCELLED' } });
     res.json({ charge, refundable, daysBefore: calc.daysBefore });
   }),
 );
@@ -403,9 +426,10 @@ r.post(
   validate(serviceSchema),
   ah(async (req, res) => {
     const b = await assertBookingAccess(req, req.params.id);
-    const s = await prisma.bookingService.create({ data: { ...req.body, bookingId: b.id } });
+    const s = await prisma.bookingService.create({ data: { ...req.body, bookingId: b.id, ...(req.body.status === 'CONFIRMED' ? { supplierConfirmedAt: new Date() } : {}) } });
     await syncPayable(s.id);
     await logActivity({ type: 'SERVICE', title: `Service added: ${s.type.replace('_', ' ').toLowerCase()} – ${s.description}`, bookingId: b.id, userId: req.user!.id });
+    if (s.status === 'PENDING') serviceAdded(s, b, req.user!.id);
     res.status(201).json(serialize(s));
   }),
 );
@@ -418,8 +442,10 @@ r.patch(
     const b = await assertBookingAccess(req, req.params.id);
     const before = await prisma.bookingService.findFirst({ where: { id: req.params.sid, bookingId: b.id } });
     if (!before) throw notFound('Service');
-    const s = await prisma.bookingService.update({ where: { id: before.id }, data: req.body });
+    const confirmedNow = req.body.status === 'CONFIRMED' && before.status !== 'CONFIRMED';
+    const s = await prisma.bookingService.update({ where: { id: before.id }, data: { ...req.body, ...(confirmedNow ? { supplierConfirmedAt: new Date() } : {}) } });
     await syncPayable(s.id);
+    if (s.supplierId && s.supplierId !== before.supplierId && s.status === 'PENDING') serviceAdded(s, b, req.user!.id);
     if (req.body.status && req.body.status !== before.status)
       await logActivity({ type: 'SERVICE', title: `${s.type.replace('_', ' ').toLowerCase()} ${req.body.status.toLowerCase()}${s.confirmationNo ? ` (${s.confirmationNo})` : ''}`, bookingId: b.id, userId: req.user!.id });
     res.json(serialize(s));
@@ -436,6 +462,39 @@ r.delete(
     await prisma.supplierPayable.deleteMany({ where: { bookingServiceId: req.params.sid } });
     await prisma.bookingService.deleteMany({ where: { id: req.params.sid, bookingId: b.id } });
     res.json({ ok: true });
+  }),
+);
+
+/** Send (or re-send) the booking request to the service's supplier now. */
+r.post(
+  '/:id/services/:sid/request-supplier',
+  requirePermission('booking.operations', 'booking.manage'),
+  validate(z.object({ note: z.string().max(500).optional() })),
+  ah(async (req, res) => {
+    const b = await assertBookingAccess(req, req.params.id);
+    const s = await prisma.bookingService.findFirst({ where: { id: req.params.sid, bookingId: b.id } });
+    if (!s) throw notFound('Service');
+    if (!s.supplierId) throw badRequest('Choose a supplier for this service first');
+    const out = await requestSupplierNow(s.id, req.user!.id, req.body.note);
+    if (out.status === 'SKIPPED') throw badRequest(out.summary);
+    await audit(req, 'SUPPLIER_REQUEST', 'BookingService', s.id, { status: out.status });
+    res.json({ ...out, service: serialize(await prisma.bookingService.findUnique({ where: { id: s.id } })) });
+  }),
+);
+
+/** What automation has scheduled / done for this booking (pre-trip messages, reminders …). */
+r.get(
+  '/:id/automations',
+  ah(async (req, res) => {
+    const b = await assertBookingAccess(req, req.params.id);
+    const services = (await prisma.bookingService.findMany({ where: { bookingId: b.id }, select: { id: true } })).map((s) => s.id);
+    const entity = { OR: [{ entityType: 'Booking', entityId: b.id }, { entityType: 'BookingService', entityId: { in: services } }] };
+    const [pending, runs, approvals] = await Promise.all([
+      prisma.scheduledAction.findMany({ where: { ...entity, status: { in: ['PENDING', 'PROCESSING'] } }, orderBy: { runAt: 'asc' }, take: 20, select: { id: true, idempotencyKey: true, actionType: true, runAt: true, status: true, lastError: true, rule: { select: { name: true } } } }),
+      prisma.automationRun.findMany({ where: entity, orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, status: true, summary: true, trigger: true, createdAt: true } }),
+      prisma.automationApproval.findMany({ where: { ...entity, status: 'PENDING' }, select: { id: true, kind: true, title: true, createdAt: true } }),
+    ]);
+    res.json({ pending, runs, approvals });
   }),
 );
 

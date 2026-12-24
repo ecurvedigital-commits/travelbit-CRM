@@ -21,6 +21,13 @@ import { env } from '../config/env';
 import { changeStatus } from '../services/enquiry.service';
 import { backfillQuoteSentQuotations } from '../services/quotation.service';
 import { markFirstResponse, renderTemplate, sendEmailToCustomer, sendWhatsAppToCustomer } from '../services/messaging.service';
+import { cancelScheduledActions, emitAutomationEvent } from '../services/automation';
+import { planQuotationDraft } from '../services/automation/workflows/quoteDraft';
+
+/** Quote drips / expiry reminders start once a quotation really went out. */
+function quotationSent(q: { id: string; enquiryId: string }, customerId: string | null | undefined, userId: string) {
+  emitAutomationEvent('QUOTATION_SENT', { entityType: 'Quotation', entityId: q.id, quotationId: q.id, enquiryId: q.enquiryId, customerId, actorUserId: userId, dedupeKey: q.id });
+}
 
 const r = Router();
 r.use(requirePermission('quotation.read'));
@@ -407,6 +414,34 @@ r.get(
   }),
 );
 
+/** Create a new DRAFT version for the enquiry (builder and AI draft share this path). */
+async function createQuotationVersion(req: import('express').Request, b: QuoteInput, enquiry: { id: string; customerId: string | null }, label = 'drafted') {
+  const { data, items, approval } = await computeData(b, can(req, 'quotation.approve_discount'));
+  const q = await prisma.$transaction(async (tx) => {
+    const last = await tx.quotation.findFirst({ where: { enquiryId: enquiry.id }, orderBy: { version: 'desc' } });
+    const version = (last?.version ?? 0) + 1;
+    const code = last ? last.code : await nextQuotationCode(tx);
+    return tx.quotation.create({
+      data: {
+        ...data,
+        code,
+        version,
+        enquiryId: enquiry.id,
+        approvalStatus: approval,
+        approvedById: approval === 'APPROVED' ? req.user!.id : null,
+        approvedAt: approval === 'APPROVED' ? new Date() : null,
+        viewToken: randomToken(24),
+        createdById: req.user!.id,
+        sourceAgentQuoteId: b.sourceAgentQuoteId || null,
+        items: { create: items },
+      },
+    });
+  });
+  await logActivity({ type: 'QUOTE_CREATED', title: `Quotation ${q.code} v${q.version} ${label} – ₹${num(q.grandTotal).toLocaleString('en-IN')}`, enquiryId: enquiry.id, customerId: enquiry.customerId, userId: req.user!.id });
+  if (approval === 'PENDING') await requestApproval(q.id, q.code, num(q.discountPct), enquiry.id);
+  return q;
+}
+
 r.post(
   '/',
   requirePermission('quotation.manage'),
@@ -414,30 +449,58 @@ r.post(
   ah(async (req, res) => {
     const b = req.body as QuoteInput;
     const enquiry = await assertEnquiryAccess(req, b.enquiryId);
-    const { data, items, approval } = await computeData(b, can(req, 'quotation.approve_discount'));
-    const q = await prisma.$transaction(async (tx) => {
-      const last = await tx.quotation.findFirst({ where: { enquiryId: enquiry.id }, orderBy: { version: 'desc' } });
-      const version = (last?.version ?? 0) + 1;
-      const code = last ? last.code : await nextQuotationCode(tx);
-      return tx.quotation.create({
-        data: {
-          ...data,
-          code,
-          version,
-          enquiryId: enquiry.id,
-          approvalStatus: approval,
-          approvedById: approval === 'APPROVED' ? req.user!.id : null,
-          approvedAt: approval === 'APPROVED' ? new Date() : null,
-          viewToken: randomToken(24),
-          createdById: req.user!.id,
-          sourceAgentQuoteId: b.sourceAgentQuoteId || null,
-          items: { create: items },
-        },
-      });
-    });
-    await logActivity({ type: 'QUOTE_CREATED', title: `Quotation ${q.code} v${q.version} drafted – ₹${num(q.grandTotal).toLocaleString('en-IN')}`, enquiryId: enquiry.id, customerId: enquiry.customerId, userId: req.user!.id });
-    if (approval === 'PENDING') await requestApproval(q.id, q.code, num(q.discountPct), enquiry.id);
+    const q = await createQuotationVersion(req, b, enquiry);
     res.status(201).json(serialize(q));
+  }),
+);
+
+/**
+ * AI draft: Gemini plans the trip (1 or 3 tiers) using catalogue prices; without Gemini the
+ * catalogue package prices are used. Always saved as DRAFT and priced by calculateQuotation –
+ * a consultant reviews every line before anything is sent.
+ */
+r.post(
+  '/ai-draft',
+  requirePermission('quotation.manage'),
+  validate(z.object({ enquiryId: z.string(), tiers: z.boolean().default(true), packageId: z.string().optional().nullable(), instructions: z.string().max(1000).optional(), save: z.boolean().default(true) })),
+  ah(async (req, res) => {
+    const body = req.body as { enquiryId: string; tiers: boolean; packageId?: string | null; instructions?: string; save: boolean };
+    const enquiry = await assertEnquiryAccess(req, body.enquiryId);
+    const plan = await planQuotationDraft(enquiry, body);
+    const qs = await getSetting('quotation');
+    const inputs: QuoteInput[] = plan.tiers.map((t) => ({
+      enquiryId: enquiry.id,
+      packageId: plan.packageId,
+      title: plan.tiers.length > 1 ? `${plan.title} – ${t.name}` : plan.title,
+      travelStart: enquiry.travelDate ?? null,
+      travelEnd: null,
+      adults: plan.adults,
+      children: plan.children,
+      hotelCategory: t.hotelCategory ?? enquiry.hotelCategory ?? null,
+      departureCity: enquiry.departureCity ?? null,
+      isInternational: plan.isInternational,
+      markupPct: 0,
+      discountType: 'NONE',
+      discountValue: 0,
+      items: t.items.map((it) => ({ type: it.type, description: it.description, dayNumber: it.dayNumber ?? null, quantity: it.quantity, unitCost: it.unitCost, unitSell: it.unitSell ?? null, supplierId: null })),
+      itinerary: plan.itinerary.map((d) => ({ dayNumber: d.dayNumber, title: d.title, description: d.description ?? null, overnightAt: d.overnightAt ?? null, meals: d.meals ?? null })),
+      inclusions: plan.inclusions,
+      exclusions: plan.exclusions,
+      terms: qs.terms,
+      paymentTerms: qs.paymentTerms,
+      cancellationPolicy: null,
+      validUntil: null,
+      sourceAgentQuoteId: null,
+    }));
+    const warnings = [...plan.warnings];
+    inputs.forEach((q, i) => q.items.forEach((it) => !(it.unitSell || it.unitCost) && warnings.push(`${plan.tiers[i].name}: "${it.description}" has no price yet`)));
+    if (!body.save) {
+      const previews = await Promise.all(inputs.map(async (q) => ({ ...q, totals: (await computeData(q, false)).calc })));
+      return res.json({ source: plan.source, warnings, aiReason: plan.aiReason, quotations: previews, saved: false });
+    }
+    const created = [];
+    for (const q of inputs) created.push(await createQuotationVersion(req, q, enquiry, plan.source === 'ai' ? 'drafted by AI' : 'drafted from catalogue'));
+    res.status(201).json({ source: plan.source, warnings, aiReason: plan.aiReason, quotations: serialize(created), saved: true });
   }),
 );
 
@@ -618,6 +681,7 @@ r.post(
       await logActivity({ type: 'QUOTE_SENT', title: `Quotation ${q.code} v${q.version} sent via ${sentVia.join(' & ')}`, enquiryId: q.enquiryId, customerId: customer.id, userId: req.user!.id });
       await markFirstResponse(customer.id);
       if (['NEW', 'CONTACTED', 'REQUIREMENT_GATHERED'].includes(q.enquiry.status)) await changeStatus(q.enquiryId, 'QUOTE_SENT', req.user!.id);
+      quotationSent(q, customer.id, req.user!.id);
     }
     res.json({ link, text, results });
   }),
@@ -635,6 +699,7 @@ r.post(
     await logActivity({ type: 'QUOTE_SENT', title: `Quotation ${q.code} v${q.version} shared manually (${req.body.via.replace('_', ' ').toLowerCase()})`, enquiryId: q.enquiryId, userId: req.user!.id });
     if (q.enquiry.customerId) await markFirstResponse(q.enquiry.customerId);
     if (['NEW', 'CONTACTED', 'REQUIREMENT_GATHERED'].includes(q.enquiry.status)) await changeStatus(q.enquiryId, 'QUOTE_SENT', req.user!.id);
+    quotationSent(q, q.enquiry.customerId, req.user!.id);
     res.json({ ok: true });
   }),
 );
@@ -656,6 +721,7 @@ r.post(
       },
     });
     await logActivity({ type: 'QUOTE_STATUS', title: `Quotation ${q.code} v${q.version} ${req.body.status.toLowerCase()}`, enquiryId: q.enquiryId, userId: req.user!.id });
+    await cancelScheduledActions({ entityType: 'Enquiry', entityId: q.enquiryId, keyPrefix: `drip:quote:${q.id}:`, reason: `Quotation ${req.body.status.toLowerCase()}` });
     if (req.body.status === 'ACCEPTED' && !['ADVANCE_PENDING', 'BOOKED'].includes(q.enquiry.status)) await changeStatus(q.enquiryId, 'ADVANCE_PENDING', req.user!.id);
     res.json(serialize(updated));
   }),

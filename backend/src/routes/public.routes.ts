@@ -17,6 +17,7 @@ import { createEnquiryFromSubmission, createWhatsAppClickStub, type Attribution 
 import { quotationPdf } from '../pdf/documents';
 import { logActivity, notify } from '../lib/audit';
 import { logger } from '../lib/logger';
+import { emitAutomationEvent } from '../services/automation';
 
 const r = Router();
 
@@ -172,6 +173,7 @@ r.get(
       await logActivity({ type: 'QUOTE_VIEWED', title: `Customer opened quotation ${q.code} v${q.version}`, enquiryId: q.enquiryId, customerId: q.enquiry.customerId });
       if (q.enquiry.assignedToId)
         await notify(q.enquiry.assignedToId, { type: 'QUOTE_VIEWED', title: `${q.code} was viewed`, body: 'Good time to follow up', link: `/enquiries/${q.enquiryId}` });
+      emitAutomationEvent('QUOTATION_VIEWED', { entityType: 'Quotation', entityId: q.id, quotationId: q.id, enquiryId: q.enquiryId, customerId: q.enquiry.customerId, dedupeKey: q.id, facts: { firstView: true } });
     }
     const pdf = await quotationPdf(q.id);
     res.setHeader('Content-Type', 'application/pdf');
@@ -205,6 +207,7 @@ r.post(
       const managers = await prisma.user.findMany({ where: { isActive: true, role: { key: { in: ['SALES_MANAGER', 'ADMIN'] } } }, select: { id: true } });
       for (const m of managers) await notify(m.id, { type: 'LOW_RATING', title: `Low rating (${body.rating}/5) received`, body: body.comment?.slice(0, 140), link: '/reviews' });
     }
+    emitAutomationEvent('REVIEW_SUBMITTED', { entityType: 'Review', entityId: rv.id, reviewId: rv.id, bookingId: rv.bookingId, customerId: rv.customerId, dedupeKey: rv.id, facts: { rating: body.rating } });
     res.json({ ok: true });
   }),
 );

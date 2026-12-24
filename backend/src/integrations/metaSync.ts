@@ -3,6 +3,7 @@ import { graphWithPage, pageConfig, senderProfile, type InstagramConfig } from '
 import { getCredentials } from './registry';
 import { normaliseSubmission } from '../services/formMapping';
 import { createEnquiryFromSubmission, handleInboundSocial } from '../services/enquiry.service';
+import { onInboundMessage } from '../services/automation';
 import { getConversation } from '../services/messaging.service';
 import { emitToStaff } from '../lib/socket';
 import { logger } from '../lib/logger';
@@ -187,7 +188,7 @@ export async function syncSocialConversations(
       const body = m.message || (atts.length ? atts.map((a) => `[${a.type}${a.name ? `: ${a.name}` : ''}]`).join(' ') : '[attachment]');
       const existing = await prisma.message.findUnique({ where: { externalId: m.id }, select: { id: true } });
       if (!existing) {
-        await prisma.message.create({
+        const stored = await prisma.message.create({
           data: {
             conversationId: conv.id,
             direction: outbound ? 'OUTBOUND' : 'INBOUND',
@@ -202,6 +203,8 @@ export async function syncSocialConversations(
         });
         msgCount++;
         if (!outbound) newForConv++;
+        // history from a sync never triggers automations; a message from the last hour does
+        if (!outbound && Date.now() - createdAt.getTime() < 3_600_000) onInboundMessage({ customerId: customer.id, enquiryId: resSocial.enquiryId, messageId: stored.id, channel, text: body, at: createdAt });
       }
     }
     await prisma.conversation.update({

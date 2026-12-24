@@ -23,6 +23,7 @@ import { syncFacebook, syncInstagram, runSyncWithTimeout } from '../integrations
 import { syncImapEmails } from '../integrations/emailSync';
 import { retryWebhook } from './webhooks.routes';
 import { connectCoexistence, embeddedSignupConfig } from '../integrations/coexistence';
+import { automationSettingsSchema } from '../services/automation/settingsSchema';
 
 const r = Router();
 
@@ -50,6 +51,7 @@ r.put(
       Object.assign(clean, t);
     }
     if (key === 'sales') z.object({ discountApprovalLimitPct: z.number().min(0).max(100).optional(), enquiryMergeWindowDays: z.number().int().min(0).max(365).optional(), assignmentMode: z.enum(['ROUND_ROBIN', 'DESTINATION_SPECIALIST', 'MANUAL']).optional(), firstResponseSlaMinutes: z.number().int().min(1).max(1440).optional() }).passthrough().parse(clean);
+    if (key === 'automation') Object.assign(clean, automationSettingsSchema.parse(clean));
     if (key === 'cancellation' && clean.slabs) z.array(z.object({ minDaysBefore: z.number().int().min(0), chargePct: z.number().min(0).max(100) })).min(1).parse(clean.slabs);
     const value = await setSetting(key, clean as never);
     await audit(req, 'SETTINGS_UPDATED', 'Setting', key, { keys: Object.keys(clean) });

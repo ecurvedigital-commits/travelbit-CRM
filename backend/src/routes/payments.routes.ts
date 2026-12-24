@@ -6,14 +6,15 @@ import { ah, badRequest, notFound, paging } from '../lib/http';
 import { requirePermission } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { assertBookingAccess } from '../services/scope';
-import { nextInvoiceNo, nextReceiptNo } from '../lib/codes';
-import { audit, logActivity, notify } from '../lib/audit';
+import { audit, logActivity } from '../lib/audit';
 import { num, round2, serialize } from '../lib/money';
 import { sendExport } from '../lib/export';
 import { recalcBooking } from '../services/booking.service';
-import { gstSplit } from '../services/pricing';
 import { getSetting } from '../lib/settings';
 import { invoicePdf, receiptPdf } from '../pdf/documents';
+import { issueInvoice } from '../services/invoice.service';
+import { emitAutomationEvent } from '../services/automation';
+import { recordPayment } from '../services/payment.service';
 
 const r = Router();
 const MODE = z.enum(['UPI', 'BANK_TRANSFER', 'CARD', 'CASH', 'PAYMENT_GATEWAY', 'CHEQUE']);
@@ -79,18 +80,8 @@ r.post(
   validate(paymentSchema),
   ah(async (req, res) => {
     const b = await assertBookingAccess(req, req.body.bookingId);
-    if (['CANCELLED', 'REFUNDED'].includes(b.status)) throw badRequest('Cannot record a payment on a cancelled booking');
-    if (req.body.mode !== 'CASH' && !req.body.reference) throw badRequest('Reference / UTR is required for non-cash payments');
-    if (req.body.amount > num(b.balanceAmount) + 1) throw badRequest(`Amount exceeds the balance of ₹${num(b.balanceAmount).toLocaleString('en-IN')}`);
-    const p = await prisma.$transaction(async (tx) => {
-      const receiptNo = await nextReceiptNo(tx);
-      const pay = await tx.payment.create({ data: { ...req.body, receiptNo, receivedById: req.user!.id } });
-      await recalcBooking(b.id, tx);
-      return pay;
-    });
+    const p = await recordPayment(req.body, req.user!.id);
     await audit(req, 'PAYMENT_RECORDED', 'Payment', p.id, { bookingId: b.id, amount: req.body.amount, mode: req.body.mode });
-    await logActivity({ type: 'PAYMENT', title: `Payment received ₹${req.body.amount.toLocaleString('en-IN')} (${req.body.mode.replace('_', ' ')})`, bookingId: b.id, customerId: b.customerId, userId: req.user!.id });
-    if (b.consultantId && b.consultantId !== req.user!.id) await notify(b.consultantId, { type: 'PAYMENT', title: `₹${req.body.amount.toLocaleString('en-IN')} received on ${b.code}`, link: `/bookings/${b.id}` });
     res.status(201).json(serialize(p));
   }),
 );
@@ -172,6 +163,8 @@ r.post(
     await recalcBooking(rf.bookingId);
     await audit(req, `REFUND_${req.body.status}`, 'Refund', rf.id, { amount: req.body.amount ?? num(rf.amount) });
     await logActivity({ type: 'REFUND', title: `Refund ${req.body.status.toLowerCase()} – ₹${(req.body.amount ?? num(rf.amount)).toLocaleString('en-IN')}`, bookingId: rf.bookingId, userId: req.user!.id });
+    const bk = await prisma.booking.findUnique({ where: { id: rf.bookingId }, select: { customerId: true } });
+    emitAutomationEvent('REFUND_PROCESSED', { entityType: 'Refund', entityId: rf.id, refundId: rf.id, bookingId: rf.bookingId, customerId: bk?.customerId, actorUserId: req.user!.id, dedupeKey: `${rf.id}:${req.body.status}`, facts: { refundStatus: req.body.status } });
     res.json({ ok: true });
   }),
 );
@@ -182,33 +175,8 @@ r.post(
   requirePermission('invoice.manage'),
   validate(z.object({ bookingId: z.string(), customerGstin: z.string().max(20).optional().nullable(), placeOfSupply: z.string().max(60).optional() })),
   ah(async (req, res) => {
-    const b = await prisma.booking.findUnique({ where: { id: req.body.bookingId }, include: { customer: true, quotation: true, invoices: { where: { isCancelled: false } } } });
-    if (!b) throw notFound('Booking');
-    if (b.invoices.length) throw badRequest(`Invoice ${b.invoices[0].number} already exists. Cancel it first to re-issue.`);
-    const company = await getSetting('company');
-    const tax = await getSetting('tax');
-    const gstPct = b.quotation ? num(b.quotation.gstPct) : tax.gstPct;
-    const tcs = b.quotation ? num(b.quotation.tcsAmount) : 0;
-    const taxable = round2((num(b.totalAmount) - tcs) / (1 + gstPct / 100));
-    const placeOfSupply = req.body.placeOfSupply || b.customer.state || company.stateName;
-    const intra = placeOfSupply.trim().toLowerCase() === company.stateName.trim().toLowerCase();
-    const split = gstSplit(taxable, gstPct, intra);
-    const inv = await prisma.$transaction(async (tx) =>
-      tx.invoice.create({
-        data: {
-          number: await nextInvoiceNo(tx),
-          bookingId: b.id,
-          placeOfSupply,
-          customerGstin: req.body.customerGstin ?? b.customer.gstin,
-          taxableAmount: taxable,
-          cgst: split.cgst,
-          sgst: split.sgst,
-          igst: split.igst,
-          tcs,
-          total: round2(taxable + split.gst + tcs),
-        },
-      }),
-    );
+    const inv = await issueInvoice(req.body.bookingId, { customerGstin: req.body.customerGstin, placeOfSupply: req.body.placeOfSupply });
+    const b = { id: inv.bookingId };
     await audit(req, 'INVOICE_ISSUED', 'Invoice', inv.id, { number: inv.number, bookingId: b.id });
     await logActivity({ type: 'INVOICE', title: `GST invoice ${inv.number} issued`, bookingId: b.id, userId: req.user!.id });
     res.status(201).json(serialize(inv));

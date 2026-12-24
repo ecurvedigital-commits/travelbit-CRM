@@ -18,6 +18,7 @@ const BookingDetail = lazy(() => import('./pages/BookingDetail'));
 const Manifest = lazy(() => import('./pages/Manifest'));
 const Accounts = lazy(() => import('./pages/Accounts'));
 const FollowUps = lazy(() => import('./pages/FollowUps'));
+const Automations = lazy(() => import('./pages/Automations'));
 const Inbox = lazy(() => import('./pages/Inbox'));
 const Customers = lazy(() => import('./pages/Customers'));
 const CustomerDetail = lazy(() => import('./pages/CustomerDetail'));
@@ -113,6 +114,7 @@ export default function App() {
         <Route path="reviews" element={S(<Reviews />, ['review.read'])} />
         <Route path="reports" element={S(<Reports />, ['report.read'])} />
         <Route path="settings" element={S(<SettingsPage />, ['settings.read', 'settings.manage', 'user.manage', 'settings.system'])} />
+        <Route path="automations" element={S(<Automations />, ['automation.read', 'automation.manage', 'payment.manage', 'invoice.manage', 'booking.operations'])} />
         <Route path="account" element={S(<Account />)} />
         <Route path="*" element={S(<div className="card p-10 text-center">Page not found.</div>)} />
       </Route>

@@ -16,6 +16,8 @@ import { sendExport } from '../lib/export';
 import { bucketForPax, parseTravelDate } from '../services/formMapping';
 import { logCallOrNote, markFirstResponse, renderTemplate, sendWhatsAppToCustomer, sendEmailToCustomer } from '../services/messaging.service';
 import { emitToStaff } from '../lib/socket';
+import { analyzeEnquiry } from '../services/automation/workflows/ai';
+import { aiStatus } from '../services/automation/gemini';
 
 const r = Router();
 r.use(requirePermission('enquiry.read.all', 'enquiry.read.own'));
@@ -517,6 +519,38 @@ r.delete(
     await prisma.enquiry.update({ where: { id: e.id }, data: { deletedAt: new Date() } });
     await audit(req, 'DELETE', 'Enquiry', e.id, { code: e.code });
     res.json({ ok: true });
+  }),
+);
+
+/** AI: extract requirements (fills empty fields only) and re-score the lead. */
+r.post(
+  '/:id/ai-analyze',
+  requirePermission('enquiry.update'),
+  validate(z.object({ extract: z.boolean().default(true), score: z.boolean().default(true), apply: z.boolean().default(true) })),
+  ah(async (req, res) => {
+    const e = await assertEnquiryAccess(req, req.params.id);
+    const b = req.body as { extract: boolean; score: boolean; apply: boolean };
+    const out = await analyzeEnquiry(e.id, { extract: b.extract, score: b.score, dryRun: !b.apply });
+    if (b.apply && (out.applied.length || out.score)) {
+      await logActivity({ type: 'UPDATED', title: `AI analysis${out.applied.length ? `: filled ${out.applied.join(', ')}` : ''}${out.score ? ` · lead ${out.score.score}/100 (${out.score.tier})` : ''}`, enquiryId: e.id, customerId: e.customerId, userId: req.user!.id });
+    }
+    const enquiry = await prisma.enquiry.findUnique({ where: { id: e.id }, select: { leadScore: true, leadTier: true, leadScoreReason: true, priority: true, aiExtractedJson: true, aiExtractedAt: true } });
+    res.json({ ...out, enquiry: serialize(enquiry), aiStatus: await aiStatus() });
+  }),
+);
+
+/** Automations on this enquiry: what is scheduled (drips, reminders) and what already ran. */
+r.get(
+  '/:id/automations',
+  ah(async (req, res) => {
+    const e = await assertEnquiryAccess(req, req.params.id);
+    const quoteIds = (await prisma.quotation.findMany({ where: { enquiryId: e.id }, select: { id: true } })).map((q) => q.id);
+    const entity = { OR: [{ entityType: 'Enquiry', entityId: e.id }, { entityType: 'Quotation', entityId: { in: quoteIds } }] };
+    const [pending, runs] = await Promise.all([
+      prisma.scheduledAction.findMany({ where: { ...entity, status: { in: ['PENDING', 'PROCESSING'] } }, orderBy: { runAt: 'asc' }, take: 20, select: { id: true, idempotencyKey: true, actionType: true, runAt: true, status: true, rule: { select: { name: true, key: true } } } }),
+      prisma.automationRun.findMany({ where: entity, orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, status: true, summary: true, trigger: true, createdAt: true, rule: { select: { name: true } } } }),
+    ]);
+    res.json({ pending, runs, canManage: can(req, 'automation.manage') || can(req, 'enquiry.update') });
   }),
 );
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Ban, CalendarClock, FileText, Pencil, Plus, Receipt, Send, Star, Ticket, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, Ban, CalendarClock, FileText, Megaphone, Pencil, Plus, Receipt, Send, Star, Ticket, Trash2, Users } from 'lucide-react';
 import { api, openFile } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, opsUsers } from '../hooks/useLookups';
@@ -9,6 +9,8 @@ import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, Select, St
 import { BookingStatus, PaymentStatus, StatusPill } from '../components/StatusChip';
 import { SendResult, type SendResultData } from '../components/SendResult';
 import { DocumentsPanel, ScheduleFollowUp, Timeline } from '../components/Panels';
+import { AutomationStrip } from '../components/AutomationBits';
+import { BroadcastModal } from '../components/BroadcastModal';
 import { PAYMENT_MODES, SERVICE_TYPES, serviceLabel } from '../utils/labels';
 import { date, dateTime, humanize, inr, inr2, isoDate, localDateTimeInput, telLink } from '../utils/format';
 
@@ -190,6 +192,8 @@ export default function BookingDetail() {
           )}
         </div>
         <div className="space-y-5">
+          <AutomationStrip url={`/bookings/${b.id}/automations`} queryKey={['booking-automations', b.id]} title="Trip automations" />
+          <BookingAlertButton b={b} />
           <Card title="Trip details">
             <dl className="space-y-2 text-sm">
               <Row k="Consultant" v={b.consultant?.name} />
@@ -204,6 +208,7 @@ export default function BookingDetail() {
                   ))}
                 </select>
               </div>
+              <Row k="Balance due by" v={b.balanceDueDate ? date(b.balanceDueDate) : Number(b.balanceAmount) > 0 ? `${date(new Date(new Date(b.startDate).getTime() - 15 * 86_400_000))} (default: 15 days before travel)` : null} />
               <Row k="Departure city" v={b.departureCity} />
               <Row k="Pickup" v={[b.pickupTime, b.pickupPoint].filter(Boolean).join(' · ')} />
               <Row k="Emergency contact" v={[b.emergencyContactName, b.emergencyContactPhone].filter(Boolean).join(' · ')} />
@@ -274,6 +279,16 @@ function Services({ b }: { b: any }) {
   const [edit, setEdit] = useState<any | null>(null);
   const manage = can('booking.operations', 'booking.manage');
   const del = useMutation({ mutationFn: (sid: string) => api.del(`/bookings/${b.id}/services/${sid}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['booking', b.id] }), onError: toast.error });
+  const requestSupplier = useMutation({
+    mutationFn: (sid: string) => api.post<{ status: string; summary: string }>(`/bookings/${b.id}/services/${sid}/request-supplier`, {}),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['booking', b.id] });
+      qc.invalidateQueries({ queryKey: ['booking-automations', b.id] });
+      if (r.status === 'DONE' || r.status === 'DRY_RUN') toast.success(r.summary);
+      else toast.info(r.summary);
+    },
+    onError: toast.error,
+  });
   const pending = b.services.filter((s: any) => s.status !== 'CONFIRMED' && s.status !== 'CANCELLED').length;
   return (
     <Card
@@ -325,7 +340,19 @@ function Services({ b }: { b: any }) {
                     )}
                     {s.slotTime && <div className="text-xs text-ink-faint">Slot {s.slotTime}</div>}
                   </td>
-                  <td className="text-xs">{s.supplier?.name ?? '—'}</td>
+                  <td className="text-xs">
+                    {s.supplier?.name ?? '—'}
+                    {s.supplierConfirmedAt ? (
+                      <div className="text-emerald-700">Confirmed {date(s.supplierConfirmedAt)}</div>
+                    ) : s.supplierRequestedAt ? (
+                      <div className="text-amber-700">Requested {dateTime(s.supplierRequestedAt)}</div>
+                    ) : null}
+                    {manage && s.supplierId && s.status !== 'CONFIRMED' && s.status !== 'CANCELLED' && (
+                      <button className="mt-0.5 block font-semibold text-forest hover:underline disabled:opacity-50 dark:text-mint" disabled={requestSupplier.isPending} onClick={() => requestSupplier.mutate(s.id)}>
+                        {s.supplierRequestedAt ? 'Send request again' : 'Request from supplier'}
+                      </button>
+                    )}
+                  </td>
                   <td className="text-xs">
                     {s.confirmationNo ?? '—'}
                     {s.voucherNo && <div className="text-ink-faint">Voucher {s.voucherNo}</div>}
@@ -785,6 +812,7 @@ function EditBooking({ b, onClose }: { b: any; onClose: () => void }) {
     emergencyContactPhone: b.emergencyContactPhone ?? '',
     notes: b.notes ?? '',
     totalAmount: String(b.totalAmount),
+    balanceDueDate: b.balanceDueDate ? isoDate(b.balanceDueDate) : '',
   });
   const n = (x: string) => x || null;
   const m = useMutation({
@@ -800,6 +828,7 @@ function EditBooking({ b, onClose }: { b: any; onClose: () => void }) {
         emergencyContactName: n(v.emergencyContactName),
         emergencyContactPhone: n(v.emergencyContactPhone),
         notes: n(v.notes),
+        balanceDueDate: n(v.balanceDueDate),
         ...(can('booking.manage', 'payment.manage') && Number(v.totalAmount) !== Number(b.totalAmount) ? { totalAmount: Number(v.totalAmount) } : {}),
       }),
     onSuccess: () => {
@@ -858,6 +887,9 @@ function EditBooking({ b, onClose }: { b: any; onClose: () => void }) {
         </Field>
         <Field label="Emergency phone">
           <Input {...f('emergencyContactPhone')} />
+        </Field>
+        <Field label="Balance due by" hint="Payment reminders count down to this date (default: 15 days before travel).">
+          <Input type="date" {...f('balanceDueDate')} />
         </Field>
         {can('booking.manage', 'payment.manage') && (
           <Field label="Total amount (₹)" hint="Changes are audited">
@@ -1026,5 +1058,19 @@ function VouchersModal({
         </div>
       </div>
     </Modal>
+  );
+}
+
+function BookingAlertButton({ b }: { b: any }) {
+  const { can } = useAuth();
+  const [open, setOpen] = useState(false);
+  if (!can('automation.manage', 'booking.operations') || ['CANCELLED', 'COMPLETED'].includes(b.status)) return null;
+  return (
+    <>
+      <button className="btn-outline btn-sm w-full" onClick={() => setOpen(true)}>
+        <Megaphone className="h-4 w-4" /> Send alert to this traveller
+      </button>
+      {open && <BroadcastModal filter={{ bookingIds: [b.id] }} onClose={() => setOpen(false)} />}
+    </>
   );
 }

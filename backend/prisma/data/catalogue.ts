@@ -211,6 +211,8 @@ export const PACKAGES: SeedPackage[] = [
   })),
 ];
 
+import { AUTOMATION_TEMPLATES } from '../../src/services/automation/templates';
+
 export const MESSAGE_TEMPLATES = [
   {
     key: 'first_response',
@@ -262,4 +264,5 @@ export const MESSAGE_TEMPLATES = [
     subject: 'Your TravelBit Holidays quotation – {{packageName}}',
     body: 'Dear {{customerName}},\n\nThank you for choosing TravelBit Holidays. Please find attached your quotation for {{packageName}} ({{total}}). You can also view it online: {{link}}\n\nThe quotation is valid till {{validUntil}}.\n\nWarm regards,\n{{consultantName}}\nTravelBit Holidays Pvt. Ltd.\nToll free 1800-8890-379',
   },
+  ...AUTOMATION_TEMPLATES,
 ];

@@ -11,6 +11,7 @@ import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, Select, Ta
 import { EnquiryStatus, StatusPill, BookingStatus, PaymentStatus } from '../components/StatusChip';
 import { SendResult, type SendResultData } from '../components/SendResult';
 import { Bubble } from '../components/Bubble';
+import { AutomationStrip, EnquiryAiCard, LeadTierBadge } from '../components/AutomationBits';
 import { DocumentsPanel, ScheduleFollowUp, Timeline } from '../components/Panels';
 import { useStatusChange } from '../components/StatusChanger';
 import { ENQUIRY_STATUSES, GROUP_SIZES, HOTEL_CATEGORIES, LOST_REASONS, SOURCES, groupLabel, hotelLabel } from '../utils/labels';
@@ -70,6 +71,7 @@ export default function EnquiryDetail() {
               <span className="eyebrow-saffron">{e.code}</span>
               <EnquiryStatus status={e.status} />
               {e.priority !== 'MEDIUM' && <StatusPill status={e.priority} />}
+              <LeadTierBadge tier={e.leadTier} score={e.leadScore} reason={e.leadScoreReason} />
               {e.mergeCount > 0 && <span className="tag">Merged ×{e.mergeCount}</span>}
             </div>
             <h1 className="mt-1 truncate text-2xl font-extrabold">{c?.name ?? 'Unknown customer'}</h1>
@@ -139,6 +141,8 @@ export default function EnquiryDetail() {
       <div className="grid gap-5 xl:grid-cols-[360px_1fr]">
         {/* left column */}
         <div className="space-y-5">
+          <EnquiryAiCard e={e} queryKey={key} />
+          <AutomationStrip url={`/enquiries/${e.id}/automations`} queryKey={['enquiry-automations', e.id]} title="Follow-ups running" />
           <Card title="Requirement" actions={can('enquiry.update') && <button className="text-xs font-semibold text-forest hover:underline dark:text-mint" onClick={() => setEditing(true)}>Edit</button>}>
             <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-2 text-sm">
               <Dt>Destination</Dt>

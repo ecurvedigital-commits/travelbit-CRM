@@ -34,6 +34,7 @@ import reportRoutes from './routes/reports.routes';
 import settingsRoutes from './routes/settings.routes';
 import miscRoutes from './routes/misc.routes';
 import legalRoutes from './routes/legal.routes';
+import automationRoutes from './routes/automations.routes';
 
 export function createApp() {
   const app = express();
@@ -110,6 +111,7 @@ export function createApp() {
   app.use('/api/suppliers', supplierRoutes);
   app.use('/api/follow-ups', followUpRoutes);
   app.use('/api/inbox', inboxRoutes);
+  app.use('/api/automations', automationRoutes);
   app.use('/api/marketplace', agentRoutes);
   app.use('/api/reviews', reviewRoutes);
   app.use('/api/reports', reportRoutes);

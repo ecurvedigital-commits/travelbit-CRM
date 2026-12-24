@@ -22,6 +22,9 @@ import { getSetting } from '../lib/settings';
 import { exportText, parseWhatsAppExport, partnerFromFilename, phoneLike } from '../services/waImport';
 import { getConversation } from '../services/messaging.service';
 import { emitToStaff } from '../lib/socket';
+import { replySuggestions } from '../services/automation/workflows/ai';
+import { parseMessageAttachment } from '../services/automation/workflows/parser';
+import { windowState } from '../services/automation/guardrails';
 
 const r = Router();
 r.use(requirePermission('inbox.use'));
@@ -249,7 +252,41 @@ r.get(
       consultantName: req.user!.name?.split(' ')[0] ?? null,
       companyName: company.name?.replace(/\s*Pvt\.?\s*Ltd\.?$/i, '') || 'TravelBit Holidays',
     };
-    res.json({ customer, messages: latest.reverse(), vars });
+    // Meta's 24-hour customer-service window per chat channel (freeform replies allowed while open)
+    const serviceWindow: Record<string, { open: boolean; expiresAt: Date | null; lastInboundAt: Date | null }> = {};
+    for (const ch of ['WHATSAPP', 'INSTAGRAM', 'MESSENGER'] as const) {
+      const lastIn = latest.find((m) => m.direction === 'INBOUND' && m.channel === ch)?.createdAt ?? null;
+      if (!lastIn && !customer.conversations.some((c) => c.channel === ch)) continue;
+      serviceWindow[ch] = { ...windowState(lastIn), lastInboundAt: lastIn };
+    }
+    res.json({ customer, messages: latest.reverse(), vars, serviceWindow });
+  }),
+);
+
+/** AI reply copilot – drafts only; the consultant edits and sends. */
+r.post(
+  '/conversations/:id/ai-replies',
+  ah(async (req, res) => {
+    const conv = await prisma.conversation.findFirst({ where: { id: req.params.id, customer: customerScope(req) }, select: { id: true } });
+    if (!conv) throw notFound('Conversation');
+    res.json(await replySuggestions({ conversationId: conv.id }, req.user!));
+  }),
+);
+/** AI reads a customer's file (payment screenshot, ID proof, voice note). Suggestions need approval. */
+r.post(
+  '/messages/:id/ai-parse',
+  ah(async (req, res) => {
+    const m = await prisma.message.findFirst({ where: { id: req.params.id, conversation: { customer: customerScope(req) } }, select: { id: true } });
+    if (!m) throw notFound('Message');
+    res.json(await parseMessageAttachment(m.id, req.user!.id));
+  }),
+);
+r.post(
+  '/customers/:customerId/ai-replies',
+  ah(async (req, res) => {
+    const c = await prisma.customer.findFirst({ where: { id: req.params.customerId, ...customerScope(req) }, select: { id: true } });
+    if (!c) throw notFound('Customer');
+    res.json(await replySuggestions({ customerId: c.id }, req.user!));
   }),
 );
 
