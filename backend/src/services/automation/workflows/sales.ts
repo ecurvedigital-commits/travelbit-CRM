@@ -221,3 +221,55 @@ export async function scanColdLeads() {
 }
 
 registerDailyScan({ name: 'cold_leads', time: '10:00', run: async () => void (await scanColdLeads()) });
+
+// ───────────── auto-reply to every customer message (no approval) ─────────────
+
+const AUTO_REPLY_RULE = 'sales.auto_reply';
+
+/**
+ * Replies to an inbound customer message on the same channel, ~1 minute later (rule delay), so a
+ * burst of messages gets ONE reply to the latest. Skips when anyone – a consultant, the welcome
+ * message or another automation – already answered, when a newer customer message is waiting
+ * (that one gets the reply), for spam leads, and above the per-conversation daily cap.
+ * Text comes from the Gemini reply copilot; without AI a short acknowledgement is sent instead.
+ */
+registerWorkflow('autoReply', async (_p, ctx) => {
+  const a = await getSetting('automation');
+  if (!a.autoReply.enabled) return { status: 'SKIPPED', summary: 'Auto-reply is off in settings' };
+  if (!ctx.messageId) return { status: 'SKIPPED', summary: 'No message on the event' };
+  const msg = await prisma.message.findUnique({ where: { id: ctx.messageId }, select: { id: true, createdAt: true, direction: true, conversationId: true, conversation: { select: { channel: true, customerId: true } } } });
+  if (!msg || msg.direction !== 'INBOUND') return { status: 'SKIPPED', summary: 'Message not found' };
+  const ch = msg.conversation.channel;
+  if (!['WHATSAPP', 'EMAIL', 'INSTAGRAM', 'MESSENGER'].includes(ch)) return { status: 'SKIPPED', summary: `No auto-reply on ${ch.toLowerCase()}` };
+  if (ch === 'EMAIL') {
+    const c = await prisma.customer.findUnique({ where: { id: msg.conversation.customerId }, select: { email: true } });
+    if (c?.email && /(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications?@)/i.test(c.email)) return { status: 'SKIPPED', summary: 'Automated sender – no auto-reply (avoids reply loops)' };
+  }
+  const after = await prisma.message.findFirst({ where: { conversationId: msg.conversationId, createdAt: { gt: msg.createdAt }, id: { not: msg.id } }, orderBy: { createdAt: 'desc' }, select: { direction: true } });
+  if (after?.direction === 'OUTBOUND') return { status: 'SKIPPED', summary: 'Already answered' };
+  if (after?.direction === 'INBOUND') return { status: 'SKIPPED', summary: 'A newer customer message will get the reply' };
+  const open = await prisma.enquiry.findFirst({ where: { customerId: msg.conversation.customerId, deletedAt: null }, orderBy: { createdAt: 'desc' }, select: { status: true } });
+  if (open?.status === 'INVALID') return { status: 'SKIPPED', summary: 'Lead is marked invalid / spam' };
+  const since = new Date(Date.now() - 86_400_000);
+  const sentToday = await prisma.message.count({ where: { conversationId: msg.conversationId, direction: 'OUTBOUND', createdAt: { gte: since }, meta: { path: ['rule'], equals: AUTO_REPLY_RULE } } });
+  if (sentToday >= a.autoReply.maxPerConversationPerDay) return { status: 'SKIPPED', summary: `Daily auto-reply limit reached (${a.autoReply.maxPerConversationPerDay}) – a consultant should take over` };
+
+  const company = await getSetting('company');
+  let text: string | null = null;
+  let how = 'AI reply';
+  if (a.autoReply.useAi) {
+    const { replySuggestions } = await import('./ai');
+    const s = await replySuggestions({ conversationId: msg.conversationId }, { name: company.shortName }).catch(() => null);
+    const t = s && s.ok ? s.replies?.[0]?.text?.trim() : '';
+    if (t && !/\{\{\s*\w+\s*\}\}/.test(t)) text = t;
+  }
+  if (!text) {
+    // without AI: one short acknowledgement, not repeated within 6 hours
+    const recentAck = await prisma.message.findFirst({ where: { conversationId: msg.conversationId, direction: 'OUTBOUND', createdAt: { gte: new Date(Date.now() - 6 * 3_600_000) }, meta: { path: ['rule'], equals: AUTO_REPLY_RULE } }, select: { id: true } });
+    if (recentAck) return { status: 'SKIPPED', summary: 'AI not available and an acknowledgement was already sent in the last 6 hours' };
+    text = a.autoReply.fallbackText.trim() || `Thank you for your message! Our travel expert will get back to you shortly. – ${company.shortName}`;
+    how = 'acknowledgement';
+  }
+  const out = await sendForCtx(ctx, { text, subject: ch === 'EMAIL' ? `Re: your enquiry – ${company.shortName}` : undefined, channels: [ch as 'WHATSAPP'], category: 'SERVICE', respectQuietHours: false });
+  return { ...out, summary: `Auto-reply (${how}): ${out.summary}` };
+});

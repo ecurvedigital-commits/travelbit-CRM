@@ -104,7 +104,10 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     onError: toast.error,
   });
 
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [chat.data?.items.length, chat.data?.actions.length, optimistic, open]);
+  useEffect(() => {
+    // braces matter: scrollIntoView returns a Promise in newer browsers, and an effect may only return a cleanup function
+    end.current?.scrollIntoView({ block: 'end' });
+  }, [chat.data?.items.length, chat.data?.actions.length, optimistic, open]);
   useEffect(() => {
     if (!open) return;
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();

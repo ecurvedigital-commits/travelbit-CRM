@@ -385,7 +385,7 @@ function RuleEditor({ rule, catalog, onClose }: { rule: Partial<Rule>; catalog?:
         </Field>
         <div className="space-y-2 pt-5">
           <Toggle label="Active" checked={f.isActive} onChange={(v) => setF({ ...f, isActive: v })} />
-          <Toggle label="Require approval" hint="A person approves each run before it acts." checked={f.requireApproval} onChange={(v) => setF({ ...f, requireApproval: v })} />
+          <Toggle label="Require approval" hint="Only for rules that issue a GST invoice. Messages, supplier requests and tasks always run directly – no approval." checked={f.requireApproval} onChange={(v) => setF({ ...f, requireApproval: v })} />
         </div>
         <Field label="Conditions (JSON)" hint='e.g. {"all":[{"fact":"enquiry.source","op":"in","value":["WHATSAPP"]}]}' className="sm:col-span-2">
           <Textarea rows={6} className="font-mono text-xs" value={f.conditions} onChange={(e) => setF({ ...f, conditions: e.target.value })} />
@@ -396,6 +396,40 @@ function RuleEditor({ rule, catalog, onClose }: { rule: Partial<Rule>; catalog?:
       </div>
       {jsonErr && <div className="mt-3"><ErrorBox error={new Error(jsonErr)} /></div>}
     </Modal>
+  );
+}
+
+function LeadReportActions({ manage }: { manage: boolean }) {
+  const toast = useToast();
+  const [preview, setPreview] = useState<{ subject?: string; text?: string; to?: string[] } | null>(null);
+  const run = useMutation({
+    mutationFn: (p: boolean) => api.post<{ subject?: string; text?: string; to?: string[]; sent?: number; recipients?: number; results?: { to: string; sent: boolean; reason?: string }[] }>('/automations/lead-report/send-now', { preview: p }),
+    onSuccess: (r, p) => {
+      if (p) return setPreview(r);
+      if (!r.recipients) toast.error('No owner email to send to – add one above or give an admin an email');
+      else if (r.sent === r.recipients) toast.success(`Lead report emailed to ${r.sent} recipient(s)`);
+      else toast.error(`Sent ${r.sent}/${r.recipients}: ${(r.results ?? []).filter((x) => !x.sent).map((x) => `${x.to} – ${x.reason}`).join('; ')}`);
+    },
+    onError: toast.error,
+  });
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-outline btn-sm" onClick={() => run.mutate(true)} disabled={run.isPending}>
+          Preview today’s report
+        </button>
+        {manage && (
+          <button className="btn-primary btn-sm" onClick={() => run.mutate(false)} disabled={run.isPending}>
+            Send now
+          </button>
+        )}
+      </div>
+      <span className="block text-xs text-ink-faint">Save settings first – Send now uses the saved emails.</span>
+      <Modal open={!!preview} onClose={() => setPreview(null)} title={preview?.subject ?? 'Lead report'} size="lg">
+        <div className="mb-2 text-xs text-ink-muted">To: {preview?.to?.length ? preview.to.join(', ') : 'nobody – add an owner email'}</div>
+        <pre className="whitespace-pre-wrap text-sm">{preview?.text}</pre>
+      </Modal>
+    </>
   );
 }
 
@@ -615,6 +649,34 @@ function ConfigTab() {
                 {!userList.length && <span className="text-xs text-ink-muted">{s.digest.recipients.length ? `${s.digest.recipients.length} selected` : 'All admins'} – choosing people needs the user.manage permission.</span>}
               </div>
             </div>
+          </div>
+        </Card>
+        <Card title="Owner lead report (email)">
+          <div className="space-y-3">
+            {tog('leadReport', 'enabled', 'Email today’s leads to the owner every day', 'How many leads came, from which source, and the status of each – sent directly, no approval. Runs even when automations are paused.')}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Send at">
+                <Input type="time" {...txt('leadReport', 'time')} />
+              </Field>
+              <Field label="Owner emails" hint="Comma separated. Empty = every admin’s email.">
+                <Input placeholder="owner@example.com" {...list('leadReport', 'emails')} />
+              </Field>
+            </div>
+            <LeadReportActions manage={manage} />
+          </div>
+        </Card>
+        <Card title="Auto-reply to customer messages">
+          <div className="space-y-3">
+            {tog('autoReply', 'enabled', 'Reply to every customer message automatically', 'About a minute after a customer writes, on the same channel – no approval. Skipped when a consultant or the welcome message already replied.')}
+            {tog('autoReply', 'useAi', 'Write the reply with AI (Gemini)', 'Needs the Gemini key and “Reply suggestions” below. Without AI a short acknowledgement is sent, at most once in 6 hours.')}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Max auto-replies per chat per day">
+                <Input min={1} max={50} {...num('autoReply', 'maxPerConversationPerDay')} />
+              </Field>
+            </div>
+            <Field label="Acknowledgement text (used without AI)" hint="Empty = “Thank you for your message! Our travel expert will get back to you shortly.”">
+              <Textarea rows={2} {...txt('autoReply', 'fallbackText')} />
+            </Field>
           </div>
         </Card>
         <Card title={<span className="flex items-center gap-1.5"><Bot className="h-4 w-4" /> AI (Gemini)</span>}>

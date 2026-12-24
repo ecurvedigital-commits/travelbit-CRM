@@ -23,6 +23,7 @@ import { buildFacts } from '../services/automation/facts';
 import { aiStatus } from '../services/automation/gemini';
 import { broadcast } from '../services/automation/workflows/operations';
 import { buildDigest, sendDigest } from '../services/automation/digest';
+import { buildLeadReport, leadReportRecipients, sendLeadReport } from '../services/automation/leadReport';
 
 const r = Router();
 
@@ -384,6 +385,19 @@ r.post(
     if (preview) return res.json({ ...(await buildDigest(kind)), preview: true });
     const out = await sendDigest(kind);
     await audit(req, 'AUTOMATION_DIGEST', 'Digest', kind, { sent: out.sent, recipients: out.recipients });
+    res.json(out);
+  }),
+);
+
+// ── Owner lead report (today's leads by source + status, emailed directly) ──
+r.post(
+  '/lead-report/send-now',
+  manage,
+  validate(z.object({ preview: z.boolean().default(false) })),
+  ah(async (req, res) => {
+    if ((req.body as { preview: boolean }).preview) return res.json({ ...(await buildLeadReport()), to: await leadReportRecipients(), preview: true });
+    const out = await sendLeadReport();
+    await audit(req, 'AUTOMATION_LEAD_REPORT', 'LeadReport', out.date, { sent: out.sent, recipients: out.recipients, total: out.total });
     res.json(out);
   }),
 );

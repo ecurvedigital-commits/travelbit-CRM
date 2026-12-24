@@ -68,6 +68,32 @@ async function newChat(token: string) {
 }
 
 describe('Claude CRM assistant', () => {
+  it('customer messages are sent at once – no Confirm step – and the real outcome goes back to Claude', async () => {
+    const chatId = await newChat(T.C1);
+    script = [
+      () => msg([toolUse('tu_m1', 'send_customer_message', { summary: 'Note for Ravi', customerId: E.mine.customerId, channel: 'NOTE', text: 'Called, will share Kedarnath options tomorrow.' })], 'tool_use'),
+      (body) => {
+        const [r] = lastResults(body);
+        expect(r.is_error).toBeFalsy();
+        expect(String(r.content)).toMatch(/Ran immediately/);
+        return msg([text('Saved the note.')], 'end_turn');
+      },
+    ];
+    const res = await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'Add a note for Ravi' });
+    expect(res.status).toBe(200);
+    expect(res.body.actions).toHaveLength(1);
+    expect(res.body.actions[0].status).toBe('CONFIRMED'); // already done, nothing to press
+    expect(await prisma.message.count({ where: { body: 'Called, will share Kedarnath options tomorrow.' } })).toBe(1);
+    const a = await prisma.assistantAction.findFirstOrThrow({ where: { chatId } });
+    expect(a.reported).toBe(true);
+    // a second confirm cannot run it again
+    expect((await request(app).post(`/api/assistant/actions/${a.id}/confirm`).set(auth(T.C1))).status).toBe(400);
+    // the tool definition tells Claude it is immediate
+    const def = (requests[requests.length - 1].tools ?? []).find((t) => 'name' in t && t.name === 'send_customer_message') as { description: string };
+    expect(def.description).toMatch(/IMMEDIATELY/);
+    expect(def.description).not.toMatch(/NOT executed until/);
+  });
+
   it('partner agents cannot use it', async () => {
     expect((await request(app).get('/api/assistant/chats').set(auth(T.PARTNER_AGENT))).status).toBe(403);
   });

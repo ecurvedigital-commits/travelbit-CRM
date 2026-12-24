@@ -197,6 +197,8 @@ export const openapi = {
     '/api/automations/approvals': { get: op('Automations', 'Approvals (?status=PENDING|APPROVED|REJECTED&kind=&entityId=) – filtered to what the user may decide') },
     '/api/automations/approvals/{id}/approve': { post: op('Automations', 'Approve (optionally with edited values); domain permission or automation.manage', { parameters: idParam, requestBody: json({ note: s, edits: { type: 'object' } }) }) },
     '/api/automations/approvals/{id}/reject': { post: op('Automations', 'Reject', { parameters: idParam, requestBody: json({ note: s }) }) },
+    '/api/automations/lead-report/send-now': { post: op('Automations', 'Preview or email the owner lead report now: today’s leads by source and status (manage)', { requestBody: json({ preview: b }) }) },
+    '/api/inbox/customers/{id}/unsent': { delete: op('Inbox', 'Delete every unsent outbound message with a customer: NOT_SENT, FAILED, or QUEUED for more than 15 min', { parameters: idParam }) },
     '/api/automations/digest/send-now': { post: op('Automations', 'Preview or send the staff digest now (manage)', { requestBody: json({ kind: { type: 'string', enum: ['morning', 'evening'] }, preview: b }) }) },
     '/api/automations/broadcast': {
       post: op('Automations', 'Traveller alert (weather / route / strike). preview=true (default) lists recipients; false queues the sends. automation.manage or booking.operations', {

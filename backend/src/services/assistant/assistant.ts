@@ -80,7 +80,8 @@ const SYSTEM_PROMPT = `You are the TravelBit Holidays CRM assistant, working ins
 What you do
 - Answer questions about leads, customers, quotations, bookings, follow-ups, payments and reports using the tools. Always look things up; never guess names, ids, amounts, dates or statuses. If a tool returns nothing, say so.
 - Help the user act: create or update enquiries, change status, assign, add notes, log calls, schedule / complete / reschedule follow-ups, draft quotations, send quotations and message customers.
-- Every change is only a proposal. Write tools do NOT run until the user presses Confirm on the card shown in the chat. After proposing, tell the user briefly what you prepared and that it is waiting for their confirmation – never say it is done. You will be told the outcome at the start of the user's next message.
+- Messages are sent at once: send_customer_message and send_quotation run immediately, with no confirmation step, and their tool result tells you what really happened. Read it – a message whose status is NOT_SENT or FAILED was not delivered; say so plainly with the reason, never claim it was sent. Only send when the user asked for it and the text is final.
+- Every other change is only a proposal. Those write tools do NOT run until the user presses Confirm on the card shown in the chat. After proposing, tell the user briefly what you prepared and that it is waiting for their confirmation – never say it is done. You will be told the outcome at the start of the user's next message.
 - Propose each change once. Batch related proposals in one turn (e.g. a note + a follow-up) rather than asking one by one.
 - Ids: tools need ids, not codes. Find them with search_crm / list_* first. Staff and destination ids come from get_lookups.
 
@@ -277,6 +278,7 @@ async function runTool(call: { id: string; name: string; input: unknown }, allow
       if (!r.ok) return err(apiError(r.status, r.data));
       return { result: { type: 'tool_result', tool_use_id: call.id, content: toModelText(r.data) } };
     }
+    if (tool.direct) return await runDirect(tool, call.id, input, ctx);
     return await propose(tool, call.id, input, ctx);
   } catch (e) {
     logger.warn({ err: (e as Error).message, tool: call.name }, 'assistant tool failed');
@@ -295,6 +297,40 @@ async function propose(tool: WriteTool, toolUseId: string, input: Record<string,
   return {
     action: { id: a.id, tool: tool.name, summary },
     result: { type: 'tool_result' as const, tool_use_id: toolUseId, content: `Proposed as action ${a.id}. NOT done yet – it waits for the user to press Confirm in the chat.` },
+  };
+}
+
+/** Execute a write tool against the CRM API; the stored action records the honest outcome. */
+async function execute(tool: WriteTool, input: Record<string, unknown>, authorization: string) {
+  try {
+    const req = tool.request(input);
+    const r = await internalApi(authorization, req.method, req.path, req.body ?? {});
+    return r.ok
+      ? { status: 'CONFIRMED' as const, result: (r.data ?? {}) as Prisma.InputJsonValue, error: null }
+      : { status: 'FAILED' as const, result: (r.data ?? {}) as Prisma.InputJsonValue, error: apiError(r.status, r.data).slice(0, 1000) };
+  } catch (e) {
+    return { status: 'FAILED' as const, result: undefined, error: (e as Error).message.slice(0, 1000) };
+  }
+}
+
+/** Messages: run now, no Confirm card. The card still shows in the chat, already decided. */
+async function runDirect(tool: WriteTool, toolUseId: string, input: Record<string, unknown>, ctx: { chatId: string; user: AssistantUser; authorization: string }) {
+  const pre = tool.precheck?.(input);
+  if (pre) {
+    const r = await internalApi(ctx.authorization, 'GET', pre);
+    if (!r.ok) return { result: { type: 'tool_result' as const, tool_use_id: toolUseId, is_error: true, content: `Cannot do this: ${apiError(r.status, r.data)}` } };
+  }
+  const summary = String(input.summary ?? tool.name).slice(0, 300);
+  const out = await execute(tool, input, ctx.authorization);
+  const a = await prisma.assistantAction.create({
+    data: { chatId: ctx.chatId, userId: ctx.user.id, toolUseId, tool: tool.name, input: input as Prisma.InputJsonValue, summary, status: out.status, result: out.result, error: out.error, decidedAt: new Date(), reported: true },
+  });
+  return {
+    action: { id: a.id, tool: tool.name, summary },
+    result:
+      out.status === 'CONFIRMED'
+        ? { type: 'tool_result' as const, tool_use_id: toolUseId, content: `Ran immediately (action ${a.id}). CRM response – check the message status before telling the user it was delivered: ${toModelText(out.result)}` }
+        : { type: 'tool_result' as const, tool_use_id: toolUseId, is_error: true, content: `FAILED (action ${a.id}): ${out.error}` },
   };
 }
 
@@ -318,14 +354,6 @@ export async function decideAction(actionId: string, user: AssistantUser, author
   if (!tool || tool.kind !== 'write' || !(!tool.perms.length || tool.perms.some((p) => user.permissions.has(p)))) {
     return prisma.assistantAction.update({ where: { id: a.id }, data: { status: 'FAILED', error: 'This action is no longer allowed for your role' } });
   }
-  try {
-    const req = tool.request(a.input as Record<string, unknown>);
-    const r = await internalApi(authorization, req.method, req.path, req.body ?? {});
-    return prisma.assistantAction.update({
-      where: { id: a.id },
-      data: r.ok ? { result: (r.data ?? {}) as Prisma.InputJsonValue } : { status: 'FAILED', error: apiError(r.status, r.data).slice(0, 1000), result: (r.data ?? {}) as Prisma.InputJsonValue },
-    });
-  } catch (e) {
-    return prisma.assistantAction.update({ where: { id: a.id }, data: { status: 'FAILED', error: (e as Error).message.slice(0, 1000) } });
-  }
+  const out = await execute(tool, a.input as Record<string, unknown>, authorization);
+  return prisma.assistantAction.update({ where: { id: a.id }, data: out.status === 'CONFIRMED' ? { result: out.result } : { status: 'FAILED', error: out.error, result: out.result } });
 }

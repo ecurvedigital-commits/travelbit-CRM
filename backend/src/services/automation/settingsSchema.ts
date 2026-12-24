@@ -56,6 +56,21 @@ export const automationSettingsSchema = z
         channels: z.array(z.enum(['EMAIL', 'WHATSAPP'])).min(1).max(2),
       })
       .partial(),
+    autoReply: z
+      .object({
+        enabled: z.boolean(),
+        useAi: z.boolean(),
+        maxPerConversationPerDay: z.number().int().min(1).max(50),
+        fallbackText: z.string().trim().max(600),
+      })
+      .partial(),
+    leadReport: z
+      .object({
+        enabled: z.boolean(),
+        time: hhmm,
+        emails: z.array(z.string().trim().toLowerCase().email()).max(10),
+      })
+      .partial(),
     ai: z
       .object({
         autoExtract: z.boolean(),

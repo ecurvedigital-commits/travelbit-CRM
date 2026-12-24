@@ -69,6 +69,13 @@ function AttachmentPreview({ att }: { att: AttachmentItem }) {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+/** An outbound message that never left: not sent, failed, or queued and stuck for 15+ minutes. */
+export function isUnsent(m: { direction?: string; status?: string; createdAt?: string }) {
+  if (m.direction && m.direction !== 'OUTBOUND') return false;
+  if (m.status === 'NOT_SENT' || m.status === 'FAILED') return true;
+  return m.status === 'QUEUED' && !!m.createdAt && Date.now() - new Date(m.createdAt).getTime() > 15 * 60_000;
+}
+
 export function Bubble({ m, onDelete, onAiParse, aiBusy }: { m: any; onDelete?: (id: string) => void; onAiParse?: (id: string) => void; aiBusy?: boolean }) {
   const rawAtts: AttachmentItem[] = Array.isArray(m.meta?.attachments)
     ? m.meta.attachments.filter((a: any) => a && typeof a === 'object' && typeof a.url === 'string')
@@ -139,10 +146,10 @@ export function Bubble({ m, onDelete, onAiParse, aiBusy }: { m: any; onDelete?: 
           {dateTime(m.createdAt)}
           {out && !isCall && <StatusPill status={m.status} />}
         </div>
-        {(m.status === 'NOT_SENT' || m.status === 'FAILED') && (
+        {isUnsent(m) && (
           <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-amber-800">
             <span>
-              {m.status === 'FAILED' ? 'Delivery failed' : 'Not delivered automatically'}
+              {m.status === 'FAILED' ? 'Delivery failed' : m.status === 'QUEUED' ? 'Stuck – not sent' : 'Not delivered automatically'}
               {m.error ? ` – ${m.error}` : ''}.
             </span>
             {m.fallbackUrl && (
@@ -151,8 +158,8 @@ export function Bubble({ m, onDelete, onAiParse, aiBusy }: { m: any; onDelete?: 
               </a>
             )}
             {onDelete && (
-              <button type="button" onClick={() => onDelete(m.id)} className="font-semibold text-red-700 underline hover:text-red-900">
-                Remove
+              <button type="button" onClick={() => confirm('Delete this unsent message?') && onDelete(m.id)} className="font-semibold text-red-700 underline hover:text-red-900">
+                Delete
               </button>
             )}
           </div>

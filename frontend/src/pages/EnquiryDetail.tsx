@@ -10,7 +10,7 @@ import { UploadQuotationModal } from '../components/UploadQuotationModal';
 import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, Select, Tabs, Textarea, useToast } from '../components/ui';
 import { EnquiryStatus, StatusPill, BookingStatus, PaymentStatus } from '../components/StatusChip';
 import { SendResult, type SendResultData } from '../components/SendResult';
-import { Bubble } from '../components/Bubble';
+import { Bubble, isUnsent } from '../components/Bubble';
 import { AutomationStrip, EnquiryAiCard, LeadTierBadge } from '../components/AutomationBits';
 import { DocumentsPanel, ScheduleFollowUp, Timeline } from '../components/Panels';
 import { useStatusChange } from '../components/StatusChanger';
@@ -376,6 +376,22 @@ function MessagesTab({ e }: { e: any }) {
     },
     onError: toast.error,
   });
+  const delMsg = useMutation({
+    mutationFn: (id: string) => api.del(`/inbox/messages/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['enquiry', e.id] });
+      toast.success('Unsent message deleted');
+    },
+    onError: toast.error,
+  });
+  const delUnsent = useMutation({
+    mutationFn: () => api.del<{ deleted: number }>(`/inbox/customers/${e.customerId}/unsent`),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['enquiry', e.id] });
+      toast.success(`${r.deleted} unsent message(s) deleted`);
+    },
+    onError: toast.error,
+  });
   const messages = e.conversations
     .flatMap((cv: any) => cv.messages)
     .filter((m: any) => m.channel !== 'NOTE')
@@ -383,12 +399,22 @@ function MessagesTab({ e }: { e: any }) {
   const tpls = (templates.data ?? []).filter((t) => t.channel === channel);
   return (
     <div className="space-y-5">
-      <Card title="Conversation" bodyClass="p-0">
+      <Card
+        title="Conversation"
+        bodyClass="p-0"
+        actions={
+          can('inbox.use') && e.customerId && messages.some((m: any) => isUnsent(m)) ? (
+            <button type="button" className="btn-ghost btn-sm text-red-700" disabled={delUnsent.isPending} onClick={() => confirm('Delete all unsent messages with this customer?') && delUnsent.mutate()}>
+              <Trash2 className="h-3.5 w-3.5" /> Delete all unsent ({messages.filter((m: any) => isUnsent(m)).length})
+            </button>
+          ) : undefined
+        }
+      >
         {!messages.length ? (
           <Empty title="No messages yet" hint="WhatsApp messages, emails and call logs with this customer appear here." />
         ) : (
           <div className="scroll-thin max-h-[480px] space-y-2 overflow-y-auto bg-[#F4F1EA] p-4 dark:bg-navy-900">
-            {messages.map((m: any) => <Bubble key={m.id} m={m} />)}
+            {messages.map((m: any) => <Bubble key={m.id} m={m} onDelete={can('inbox.use') ? (id) => delMsg.mutate(id) : undefined} />)}
           </div>
         )}
       </Card>

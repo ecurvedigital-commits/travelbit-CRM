@@ -29,6 +29,8 @@ export interface WriteTool extends BaseTool {
   kind: 'write';
   /** GET used before proposing, so a wrong id fails at once instead of at confirmation */
   precheck?: (input: Record<string, any>) => string | null;
+  /** runs at once, without a Confirm card (owner's decision: messages never wait for approval) */
+  direct?: boolean;
   request: (input: Record<string, any>) => { method: Method; path: string; body?: unknown };
 }
 export type CrmTool = ReadTool | WriteTool;
@@ -416,10 +418,11 @@ export const TOOLS: CrmTool[] = [
     kind: 'write',
     name: 'send_customer_message',
     description:
-      'Propose a message to a customer on WhatsApp, email, Instagram or Messenger (or log an internal NOTE on the customer). Write the exact final text – no {{placeholders}}. WhatsApp/Instagram/Messenger free text only works within 24 h of the customer’s last message; check get_customer_conversation first.',
+      'Send a message to a customer on WhatsApp, email, Instagram or Messenger (or log an internal NOTE on the customer). It is sent IMMEDIATELY – no confirmation step – so only call it when the user asked for the message and the text is final. Write the exact final text – no {{placeholders}}. WhatsApp/Instagram/Messenger free text only works within 24 h of the customer’s last message; check get_customer_conversation first.',
     input_schema: obj({ summary: SUMMARY, customerId: str('Customer id'), channel: enm(['WHATSAPP', 'EMAIL', 'INSTAGRAM', 'MESSENGER', 'NOTE'], 'Channel'), text: str('Exact message text'), subject: str('Email subject') }, ['summary', 'customerId', 'channel', 'text']),
     validate: z.object({ summary: z.string().min(3).max(300), customerId: z.string().min(1), channel: z.enum(['WHATSAPP', 'EMAIL', 'INSTAGRAM', 'MESSENGER', 'NOTE']), text: z.string().min(1).max(4000).refine((t) => !/\{\{\s*\w+\s*\}\}/.test(t), 'Replace the {{placeholders}} with real details'), subject: z.string().max(200).optional() }),
     perms: ['inbox.use'],
+    direct: true,
     precheck: (i) => `/customers/${id(i.customerId)}`,
     request: (i) => ({ method: 'POST', path: '/inbox/start', body: pick(i, ['customerId', 'channel', 'text', 'subject']) }),
   },
@@ -436,10 +439,11 @@ export const TOOLS: CrmTool[] = [
   {
     kind: 'write',
     name: 'send_quotation',
-    description: 'Propose sending an existing quotation to the customer by WhatsApp and/or email (link + PDF). Blocked by the CRM while a discount approval is pending.',
+    description: 'Send an existing quotation to the customer by WhatsApp and/or email (link + PDF). It is sent IMMEDIATELY – no confirmation step – so only call it when the user asked to send it. Blocked by the CRM while a discount approval is pending.',
     input_schema: obj({ summary: SUMMARY, quotationId: str('Quotation id'), channels: strArr('Channels', ['WHATSAPP', 'EMAIL']), message: str('Optional covering message') }, ['summary', 'quotationId', 'channels']),
     validate: z.object({ summary: z.string().min(3).max(300), quotationId: z.string().min(1), channels: z.array(z.enum(['WHATSAPP', 'EMAIL'])).min(1), message: z.string().max(3000).optional() }),
     perms: ['quotation.manage'],
+    direct: true,
     precheck: (i) => `/quotations/${id(i.quotationId)}`,
     request: (i) => ({ method: 'POST', path: `/quotations/${id(i.quotationId)}/send`, body: pick(i, ['channels', 'message']) }),
   },
@@ -454,7 +458,7 @@ export function toolsFor(perms: Set<string>) {
 
 /** API tool definitions (strict: arguments always match the schema). Order is fixed so the prompt cache holds. */
 export function toolDefinitions(tools: CrmTool[]): Anthropic.Beta.BetaTool[] {
-  return tools.map((t) => ({ name: t.name, description: t.kind === 'write' ? `${t.description} NOT executed until the user confirms it in the chat.` : t.description, input_schema: t.input_schema, strict: true }));
+  return tools.map((t) => ({ name: t.name, description: t.kind === 'write' && !t.direct ? `${t.description} NOT executed until the user confirms it in the chat.` : t.description, input_schema: t.input_schema, strict: true }));
 }
 
 /* ───────── shrinking API responses for the model ───────── */

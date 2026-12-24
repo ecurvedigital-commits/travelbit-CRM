@@ -55,6 +55,15 @@ export const SYSTEM_RULES: SystemRule[] = [
     priority: 20,
   },
   {
+    key: 'sales.auto_reply',
+    name: 'Auto-reply to every customer message',
+    description: 'About a minute after a customer writes (WhatsApp, email, Instagram, Messenger), replies on the same channel with an AI answer – no approval. Skipped when a consultant or the welcome message already replied, or a newer message is waiting. Without AI, a short acknowledgement is sent (at most once in 6 hours).',
+    trigger: 'MESSAGE_RECEIVED',
+    actions: [{ type: 'WORKFLOW', name: 'autoReply' }],
+    delayMinutes: 1,
+    priority: 30,
+  },
+  {
     key: 'sales.status_followup',
     name: 'Follow-up task on pipeline stage',
     description: 'Creates a call task for the consultant 24 h after an enquiry moves to Quote sent, Negotiation or Advance pending.',
@@ -168,11 +177,10 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     key: 'ops.supplier_request',
     name: 'Supplier booking request',
-    description: 'Sends the booking request to the service supplier by email / WhatsApp. Needs approval by default (switch approval off to auto-send).',
+    description: 'Sends the booking request to the service supplier by email / WhatsApp as soon as the service is added – no approval needed.',
     trigger: 'BOOKING_SERVICE_ADDED',
     conditions: { hasSupplier: true },
     actions: [{ type: 'SEND_SUPPLIER_REQUEST' }],
-    requireApproval: true,
   },
   { key: 'ops.pretrip_t7', name: 'Pre-trip T-7: ID proofs + packing list', description: '7 days before departure: asks for ID proofs and sends a destination packing / health checklist.', trigger: 'SCHEDULED_DAILY', conditions: { scan: 'pretrip', stage: 't7' }, actions: [{ type: 'WORKFLOW', name: 'tripMessage' }] },
   { key: 'ops.pretrip_t3', name: 'Pre-trip T-3: voucher', description: '3 days before departure: sends the voucher PDF with hotel and pickup summary.', trigger: 'SCHEDULED_DAILY', conditions: { scan: 'pretrip', stage: 't3' }, actions: [{ type: 'WORKFLOW', name: 'tripMessage' }] },

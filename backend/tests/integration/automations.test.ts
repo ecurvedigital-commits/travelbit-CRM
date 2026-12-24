@@ -339,21 +339,16 @@ describe('Phase 3 – operations & accounts', () => {
     expect(await prisma.bookingService.count({ where: { bookingId } })).toBe(services.length);
   });
 
-  it('adding a service with a supplier waits for approval; approving sends the request (or a manual task when email is off)', async () => {
+  it('adding a service with a supplier sends the request directly – no approval (manual task when email is off)', async () => {
     const sup = await prisma.supplier.create({ data: { name: 'Hotel Shivalik', type: 'HOTEL', email: 'res@shivalik.example', phone: '+919811100031' } });
     const svc = await request(app).post(`/api/bookings/${bookingId}/services`).set(auth(T.OPERATIONS)).send({ type: 'HOTEL', description: 'Guptkashi 2N deluxe', supplierId: sup.id, serviceDate: dayKey(7) });
     expect(svc.status).toBe(201);
     await A.drainAutomations();
-    const ap = await prisma.automationApproval.findFirstOrThrow({ where: { kind: 'SUPPLIER_REQUEST', entityId: svc.body.id, status: 'PENDING' } });
-    // a consultant cannot decide it
-    expect((await request(app).post(`/api/automations/approvals/${ap.id}/approve`).set(auth(T.C1)).send({})).status).toBe(403);
-    const ok = await request(app).post(`/api/automations/approvals/${ap.id}/approve`).set(auth(T.OPERATIONS)).send({ note: 'Ground floor room please' });
-    expect(ok.status).toBe(200);
-    expect(ok.body.approval.status).toBe('APPROVED');
-    expect(ok.body.summary).toMatch(/not sent|manual task/i); // SMTP not connected in tests
+    expect(await prisma.automationApproval.count({ where: { kind: 'SUPPLIER_REQUEST', entityId: svc.body.id } })).toBe(0);
+    const job = await prisma.scheduledAction.findFirstOrThrow({ where: { idempotencyKey: { startsWith: 'rule:ops.supplier_request:' }, entityId: svc.body.id } });
+    const run = await prisma.automationRun.findFirstOrThrow({ where: { scheduledActionId: job.id }, orderBy: { createdAt: 'desc' } });
+    expect(run.summary).toMatch(/not sent|manual task/i); // SMTP not connected in tests
     expect(await prisma.followUp.count({ where: { bookingId, title: { contains: 'Hotel Shivalik' } } })).toBe(1);
-    const again = await request(app).post(`/api/automations/approvals/${ap.id}/approve`).set(auth(T.OPERATIONS)).send({});
-    expect(again.status).toBe(400);
     // manual button
     const manual = await request(app).post(`/api/bookings/${bookingId}/services/${svc.body.id}/request-supplier`).set(auth(T.OPERATIONS)).send({});
     expect(manual.status).toBe(200);
@@ -581,5 +576,88 @@ describe('Phase 4 – retention, digest, attachment parser', () => {
       await setStatus('automation', false, 'test done');
     }
     expect(bookingId).toBeTruthy();
+  });
+});
+
+describe('owner lead report, auto-reply, unsent messages', () => {
+  it('lead report lists today’s leads by source and status; consultants cannot send it', async () => {
+    await newEnquiry('9811100091');
+    expect((await request(app).post('/api/automations/lead-report/send-now').set(auth(T.C1)).send({ preview: true })).status).toBe(403);
+    const pv = await request(app).post('/api/automations/lead-report/send-now').set(auth(T.SUPER_ADMIN)).send({ preview: true });
+    expect(pv.status).toBe(200);
+    expect(pv.body.total).toBeGreaterThanOrEqual(1);
+    expect(pv.body.bySource['Website form']).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(pv.body.byStatus).length).toBeGreaterThanOrEqual(1);
+    expect(pv.body.text).toMatch(/Total leads today: \d+/);
+    expect(pv.body.html).toContain('By source');
+    expect(pv.body.to).toContain(U.SUPER_ADMIN.email.toLowerCase()); // no owner email set → admins
+    await setSetting('automation', { leadReport: { enabled: true, time: '21:00', emails: ['owner@example.com'] } });
+    const sent = await request(app).post('/api/automations/lead-report/send-now').set(auth(T.SUPER_ADMIN)).send({});
+    expect(sent.status).toBe(200);
+    expect(sent.body.recipients).toBe(1);
+    expect(sent.body.results[0]).toMatchObject({ to: 'owner@example.com', sent: false }); // honest: SMTP not connected in tests
+    expect(await prisma.auditLog.count({ where: { action: 'AUTOMATION_LEAD_REPORT' } })).toBe(1);
+  });
+
+  it('settings reject a bad owner email', async () => {
+    const bad = await request(app).put('/api/automations/settings').set(auth(T.SUPER_ADMIN)).send({ leadReport: { emails: ['not-an-email'] } });
+    expect(bad.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it('every customer message gets one auto-reply on the same channel, without approval; a burst gets one reply', async () => {
+    const e = await newEnquiry('9811100092');
+    const conv = await prisma.conversation.create({ data: { customerId: e.customerId!, channel: 'WHATSAPP', externalId: '919811100092' } });
+    // any welcome reply from the enquiry is cleared so only the auto-reply is measured
+    await prisma.message.deleteMany({ where: { conversation: { customerId: e.customerId! }, direction: 'OUTBOUND' } });
+    const m1 = await prisma.message.create({ data: { conversationId: conv.id, channel: 'WHATSAPP', direction: 'INBOUND', body: 'Kedarnath ka package kitne ka hai?', status: 'RECEIVED', createdAt: new Date(Date.now() - 2000) } });
+    const m2 = await prisma.message.create({ data: { conversationId: conv.id, channel: 'WHATSAPP', direction: 'INBOUND', body: '2 log hain', status: 'RECEIVED' } });
+    A.onInboundMessage({ customerId: e.customerId!, enquiryId: e.id, messageId: m1.id, channel: 'WHATSAPP', text: m1.body });
+    A.onInboundMessage({ customerId: e.customerId!, enquiryId: e.id, messageId: m2.id, channel: 'WHATSAPP', text: m2.body });
+    await A.drainAutomations();
+    const jobs = await prisma.scheduledAction.findMany({ where: { idempotencyKey: { startsWith: 'rule:sales.auto_reply:' }, entityId: { in: [m1.id, m2.id] } } });
+    expect(jobs).toHaveLength(2);
+    expect(jobs.every((j) => j.runAt > new Date())).toBe(true); // waits ~1 minute for the customer to finish typing
+    await prisma.scheduledAction.updateMany({ where: { id: { in: jobs.map((j) => j.id) } }, data: { runAt: new Date(Date.now() - 1000) } });
+    await A.drainAutomations();
+    const runs = await prisma.automationRun.findMany({ where: { scheduledActionId: { in: jobs.map((j) => j.id) } } });
+    expect(runs.find((r) => r.scheduledActionId === jobs.find((j) => j.entityId === m1.id)!.id)?.summary).toMatch(/newer customer message/i);
+    const latest = runs.find((r) => r.scheduledActionId === jobs.find((j) => j.entityId === m2.id)!.id)!;
+    // one reply for the burst (AI off in tests → acknowledgement); WhatsApp is not connected in tests, reported honestly
+    expect(latest.summary).toMatch(/Auto-reply \(acknowledgement\)/);
+    expect(latest.summary).toMatch(/not connected/i);
+    expect(JSON.stringify(latest.details)).toContain('Thank you for your message');
+    expect(await prisma.automationApproval.count({ where: { entityId: { in: [m1.id, m2.id] } } })).toBe(0);
+  });
+
+  it('no auto-reply when a consultant already answered', async () => {
+    const e = await newEnquiry('9811100093');
+    const conv = await prisma.conversation.create({ data: { customerId: e.customerId!, channel: 'WHATSAPP', externalId: '919811100093' } });
+    const m = await prisma.message.create({ data: { conversationId: conv.id, channel: 'WHATSAPP', direction: 'INBOUND', body: 'Hello, dates?', status: 'RECEIVED', createdAt: new Date(Date.now() - 5000) } });
+    await prisma.message.create({ data: { conversationId: conv.id, channel: 'WHATSAPP', direction: 'OUTBOUND', body: 'Ji, 12 May se', status: 'SENT' } });
+    A.onInboundMessage({ customerId: e.customerId!, enquiryId: e.id, messageId: m.id, channel: 'WHATSAPP', text: m.body });
+    await A.drainAutomations();
+    await prisma.scheduledAction.updateMany({ where: { idempotencyKey: { startsWith: 'rule:sales.auto_reply:' }, entityId: m.id }, data: { runAt: new Date(Date.now() - 1000) } });
+    await A.drainAutomations();
+    const job = await prisma.scheduledAction.findFirstOrThrow({ where: { idempotencyKey: { startsWith: 'rule:sales.auto_reply:' }, entityId: m.id } });
+    const run = await prisma.automationRun.findFirstOrThrow({ where: { scheduledActionId: job.id } });
+    expect(run.summary).toMatch(/already answered/i);
+  });
+
+  it('unsent messages can be deleted one by one or all at once; sent ones stay', async () => {
+    const e = await newEnquiry('9811100094');
+    const conv = await prisma.conversation.create({ data: { customerId: e.customerId!, channel: 'WHATSAPP', externalId: '919811100094' } });
+    const mk = (status: 'NOT_SENT' | 'FAILED' | 'QUEUED' | 'SENT', ageMin = 0) => prisma.message.create({ data: { conversationId: conv.id, channel: 'WHATSAPP', direction: 'OUTBOUND', body: status, status, createdAt: new Date(Date.now() - ageMin * 60_000) } });
+    const a = await mk('NOT_SENT');
+    await mk('FAILED');
+    await mk('QUEUED', 30); // stuck
+    const fresh = await mk('QUEUED'); // may still go out
+    const ok = await mk('SENT');
+    expect((await request(app).delete(`/api/inbox/messages/${a.id}`).set(auth(T.SUPER_ADMIN))).status).toBe(200);
+    const bulk = await request(app).delete(`/api/inbox/customers/${e.customerId}/unsent`).set(auth(T.SUPER_ADMIN));
+    expect(bulk.status).toBe(200);
+    expect(bulk.body.deleted).toBe(2);
+    const left = await prisma.message.findMany({ where: { conversationId: conv.id }, select: { id: true } });
+    expect(left.map((x) => x.id).sort()).toEqual([fresh.id, ok.id].sort());
+    expect((await request(app).delete('/api/inbox/customers/nope/unsent').set(auth(T.SUPER_ADMIN))).status).toBe(404);
   });
 });

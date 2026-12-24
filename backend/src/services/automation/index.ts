@@ -12,6 +12,7 @@ import './workflows/operations';
 import './workflows/accounts';
 import './workflows/retention';
 import './digest';
+import './leadReport';
 import './workflows/parser';
 import { emitAutomationEvent } from './events';
 import { redactPII } from './log';

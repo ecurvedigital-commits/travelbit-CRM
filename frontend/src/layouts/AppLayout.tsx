@@ -76,8 +76,12 @@ export default function AppLayout() {
   }, []);
   const loc = useLocation();
 
-  useEffect(() => setMobileOpen(false), [loc.pathname]);
-  useEffect(() => localStorage.setItem('tb-sidebar', collapsed ? 'collapsed' : 'open'), [collapsed]);
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [loc.pathname]);
+  useEffect(() => {
+    localStorage.setItem('tb-sidebar', collapsed ? 'collapsed' : 'open');
+  }, [collapsed]);
 
   const inbox = useQuery({
     queryKey: ['inbox', 'unread'],

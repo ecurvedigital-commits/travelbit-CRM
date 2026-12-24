@@ -127,6 +127,10 @@ Interactive documentation (OpenAPI / Swagger) is served by the API at **`/api/do
 
 Built-in rules engine with a persistent queue (`ScheduledAction`, unique idempotency key), a run log (`AutomationRun`) and human approvals (`AutomationApproval`). Every send respects marketing consent and opt-out, the Meta 24-hour window, quiet hours (21:30–08:30 IST) and rate caps. A send is marked `SENT` only after the provider accepts it.
 
+**No approval for messages.** Welcome, off-hours, auto-reply, drip, trip and supplier-request messages all go out directly. A rule's `requireApproval` holds back only rules that issue a GST invoice. AI-read payment screenshots and ID proofs still wait for a person, because they change the ledger and traveller records rather than sending a message. `OUTBOUND_MESSAGE` and `SUPPLIER_REQUEST` approvals created before this change can still be approved or rejected.
+
+**Auto-reply (`sales.auto_reply`, MESSAGE_RECEIVED, 1-minute delay).** Every inbound WhatsApp, email, Instagram or Messenger message gets one reply on the same channel. The reply is written by Gemini; without AI, a short acknowledgement is sent (`autoReply.fallbackText`, at most once every 6 hours). It is skipped when anyone already replied (a consultant or the welcome message), when a newer customer message is waiting (a burst gets one reply), for leads marked INVALID, for no-reply email senders, and above `autoReply.maxPerConversationPerDay` (default 10). Settings: `automation.autoReply {enabled, useAi, maxPerConversationPerDay, fallbackText}`.
+
 | Method | Path | Permission |
 |---|---|---|
 | GET | /overview · /settings · /catalog · /rules · /rules/:id · /runs · /scheduled | automation.read |
@@ -137,6 +141,7 @@ Built-in rules engine with a persistent queue (`ScheduledAction`, unique idempot
 | GET | /approvals `?status=&kind=&entityId=` | automation.read, or the domain permission below |
 | POST | /approvals/:id/approve · /approvals/:id/reject `{note?, edits?}` | automation.manage, or the domain permission: PAYMENT_SUGGESTION → payment.manage · INVOICE_ISSUE → invoice.manage / payment.manage · TRAVELLER_ID_SUGGESTION, SUPPLIER_REQUEST → booking.operations · OUTBOUND_MESSAGE → enquiry.assign |
 | POST | /digest/send-now `{kind: morning\|evening, preview}` | automation.manage |
+| POST | /lead-report/send-now `{preview}` | automation.manage. Owner lead report: today's leads, a count by source and by status, and one row per lead. It is emailed directly, with no approval, to `automation.leadReport.emails`, or to every admin when that list is empty. It also runs daily at `leadReport.time` (default 21:00 IST), even while automations are paused. The response gives the delivery result for each recipient. |
 | POST | /broadcast `{filter: {bookingIds?, destinationId?, packageId?, startFrom?, startTo?, onTripOnly?}, message, channels, urgent, preview=true}` | automation.manage or booking.operations |
 | GET | /ai/status → `{available, reason, model, features}` | any signed-in user |
 
@@ -150,13 +155,15 @@ Related endpoints on other modules:
 | GET | /api/bookings/:id/automations | Trip messages, runs and approvals for a booking |
 | POST | /api/bookings/:id/services/:sid/request-supplier `{note?}` | Sends the supplier request now and sets `supplierRequestedAt` |
 | POST | /api/inbox/customers/:customerId/ai-replies · /api/inbox/conversations/:id/ai-replies | Up to 3 reply drafts, which the consultant edits and sends |
+| DELETE | /api/inbox/messages/:id | Deletes one message, usually one that was not sent. The Inbox and enquiry page show Delete only on unsent messages. |
+| DELETE | /api/inbox/customers/:id/unsent | Deletes every unsent outbound message with the customer, on all channels: NOT_SENT, FAILED, and QUEUED for more than 15 minutes. Returns `{deleted}`. Sent messages are kept. |
 | POST | /api/inbox/messages/:id/ai-parse | Reads an inbound image, PDF or voice note. Payment screenshots and ID proofs become approvals; only the last 4 digits of an ID are stored. |
 
 The customer thread (`GET /api/inbox/customers/:id/thread`) also returns `serviceWindow: { WHATSAPP|INSTAGRAM|MESSENGER: { open, expiresAt, lastInboundAt } }`. `PUT /api/settings/automation` accepts the same validated body as `PUT /api/automations/settings`.
 
 ## CRM assistant (Claude) – `/api/assistant` (permission `assistant.use`: every staff role except partner agents)
 
-Chats are private to their owner. The assistant reads and prepares changes through this same API, signed in as the user, so it has the same permissions and record scope. A change runs only when the user confirms its card.
+Chats are private to their owner. The assistant reads and prepares changes through this same API, signed in as the user, so it has the same permissions and record scope. Customer messages (`send_customer_message`, `send_quotation`) are sent at once, with no confirmation, and Claude is told whether delivery really worked. Every other change runs only when the user confirms its card.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -164,11 +171,11 @@ Chats are private to their owner. The assistant reads and prepares changes throu
 | GET/POST | /chats | List or start chats |
 | GET/DELETE | /chats/:id | `{items: [{role, text, tools?}], actions, usage}` |
 | POST | /chats/:id/messages `{text}` | One assistant turn → `{reply, actions}`. A failed turn saves nothing. |
-| POST | /actions/:id/confirm · /actions/:id/reject | Runs or cancels one proposed change, at most once. The outcome is reported to the model on the next turn. |
+| POST | /actions/:id/confirm · /actions/:id/reject | Runs or cancels one proposed change, at most once. Messages that were already sent return 400. The outcome is reported to the model on the next turn. |
 
 **Read tools:** search, enquiries, customers, conversation, bookings, follow-ups, quotations, packages, lookups, dashboard, reports.
 
-**Write tools (need confirmation):** create/update enquiry, change status, assign, note, log call, schedule/complete/reschedule follow-up, message customer, draft quotations, send quotation. The assistant has no tools for money: payments, refunds, invoices and vouchers stay manual.
+**Write tools that run at once:** message customer, send quotation. **Write tools that need confirmation:** create/update enquiry, change status, assign, note, log call, schedule/complete/reschedule follow-up, draft quotations. The assistant has no tools for money: payments, refunds, invoices and vouchers stay manual.
 
 ## Settings – `/api/settings`
 

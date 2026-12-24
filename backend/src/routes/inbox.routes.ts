@@ -25,6 +25,7 @@ import { emitToStaff } from '../lib/socket';
 import { replySuggestions } from '../services/automation/workflows/ai';
 import { parseMessageAttachment } from '../services/automation/workflows/parser';
 import { windowState } from '../services/automation/guardrails';
+import { audit } from '../lib/audit';
 
 const r = Router();
 r.use(requirePermission('inbox.use'));
@@ -536,6 +537,32 @@ r.post(
       data: { type: 'NOTE', title: `Imported ${imported} old WhatsApp messages`, customerId: customer.id, userId: req.user!.id },
     }).catch(() => undefined);
     res.json({ ok: true, imported, skipped: rows.length - imported, customerId: customer.id, conversationId: conv.id });
+  }),
+);
+
+/** Outbound messages that never left: NOT_SENT, FAILED, or QUEUED and stuck for 15+ minutes. */
+const STUCK_QUEUED_MS = 15 * 60_000;
+const unsentWhere = (now = new Date()) => ({
+  direction: 'OUTBOUND' as const,
+  OR: [{ status: { in: ['NOT_SENT', 'FAILED'] as ('NOT_SENT' | 'FAILED')[] } }, { status: 'QUEUED' as const, createdAt: { lt: new Date(now.getTime() - STUCK_QUEUED_MS) } }],
+});
+
+// Delete every unsent message with one customer (all channels / lines).
+r.delete(
+  '/customers/:id/unsent',
+  requirePermission('inbox.use'),
+  ah(async (req, res) => {
+    const visible = await prisma.customer.count({ where: { id: req.params.id, ...customerScope(req) } });
+    if (!visible) throw notFound('Customer');
+    const convs = await prisma.conversation.findMany({ where: { customerId: req.params.id }, select: { id: true } });
+    const ids = convs.map((c) => c.id);
+    const { count } = await prisma.message.deleteMany({ where: { conversationId: { in: ids }, ...unsentWhere() } });
+    for (const id of ids) {
+      const latest = await prisma.message.findFirst({ where: { conversationId: id }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+      if (latest) await prisma.conversation.update({ where: { id }, data: { lastMessageAt: latest.createdAt } });
+    }
+    if (count) await audit(req, 'MESSAGES_UNSENT_DELETED', 'Customer', req.params.id, { count });
+    res.json({ ok: true, deleted: count });
   }),
 );
 

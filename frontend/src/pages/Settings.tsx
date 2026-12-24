@@ -100,7 +100,9 @@ function SettingSection({ name, value }: { name: string; value: any }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [v, setV] = useState<any>(value);
-  useEffect(() => setV(value), [value]);
+  useEffect(() => {
+    setV(value);
+  }, [value]);
   const save = useMutation({
     mutationFn: () => api.put(`/settings/${name}`, v),
     onSuccess: () => {

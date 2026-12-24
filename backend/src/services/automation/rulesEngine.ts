@@ -94,7 +94,11 @@ export function aggregateStatus(outcomes: ActionOutcome[]): AutomationRunStatus 
   return 'PARTIAL';
 }
 
-const APPROVAL_KIND: Record<string, string> = { SEND_SUPPLIER_REQUEST: 'SUPPLIER_REQUEST', ISSUE_INVOICE: 'INVOICE_ISSUE' };
+/**
+ * Messages never wait for approval (owner's decision): a rule's "require approval" only holds back
+ * actions listed here – issuing a GST invoice. Every message, supplier request and task runs directly.
+ */
+const APPROVAL_KIND: Record<string, string> = { ISSUE_INVOICE: 'INVOICE_ISSUE' };
 
 /** Queue job: run a matched rule's actions. */
 export async function executeRuleJob(sa: ScheduledAction, opts: { dryRun: boolean }): Promise<JobOutcome> {
@@ -105,8 +109,9 @@ export async function executeRuleJob(sa: ScheduledAction, opts: { dryRun: boolea
   const actions = (Array.isArray(rule.actions) ? rule.actions : []) as unknown as ActionDef[];
   const ctx: ExecCtx = { ...p.ctx, trigger: p.trigger, facts: p.ctx.facts ?? {}, rule: { id: rule.id, key: rule.key, name: rule.name, requireApproval: rule.requireApproval }, dryRun: opts.dryRun, scheduledActionId: sa.id, idempotencyKey: sa.idempotencyKey };
 
-  if (rule.requireApproval && !p.approved && !opts.dryRun) {
-    const kind = actions.map((x) => APPROVAL_KIND[x.type]).find(Boolean) ?? 'OUTBOUND_MESSAGE';
+  const approvalKind = actions.map((x) => APPROVAL_KIND[x.type]).find(Boolean);
+  if (rule.requireApproval && approvalKind && !p.approved && !opts.dryRun) {
+    const kind = approvalKind;
     const ap = await createApproval({
       kind,
       entityType: sa.entityType,

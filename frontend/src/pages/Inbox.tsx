@@ -15,7 +15,7 @@ import { Avatar, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHead
 import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } from '../components/ChannelIcons';
 import { SendResult, type SendResultData } from '../components/SendResult';
 import { EnquiryStatus } from '../components/StatusChip';
-import { Bubble } from '../components/Bubble';
+import { Bubble, isUnsent } from '../components/Bubble';
 import { ago, renderVars, telLink, unfilledVars, waLink } from '../utils/format';
 import { SOURCES } from '../utils/labels';
 import { CHANNEL_TABS, chatLink, conversationChannelToTab, sourceToTab, tabByKey, type ChannelTab, type ReplyVia, type StatusKey } from '../utils/channels';
@@ -54,7 +54,9 @@ function Workspace({ customerId }: { customerId?: string }) {
   const [phoneModal, setPhoneModal] = useState(false);
   const [importModal, setImportModal] = useState(false);
 
-  useEffect(() => setAccountFilter(''), [tab.key]);
+  useEffect(() => {
+    setAccountFilter('');
+  }, [tab.key]);
 
   const status = useQuery<InboxStatus>({ queryKey: ['inbox', 'status'], queryFn: () => api.get('/inbox/status'), staleTime: 60_000 });
   const isOn = (k?: StatusKey) => !!k && status.data?.[k]?.status === 'CONNECTED';
@@ -575,7 +577,9 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
   }, [customerId, tab.reply, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const lineInfo = linesFor(via, status, c);
   const effectiveDefault = preferredAccount && lineInfo.lines.some((l) => l.key === preferredAccount) ? preferredAccount : lineInfo.def;
-  useEffect(() => setAccount(effectiveDefault), [via, effectiveDefault, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setAccount(effectiveDefault);
+  }, [via, effectiveDefault, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
     qc.invalidateQueries({ queryKey: ['inbox', 'unread'] });
@@ -615,14 +619,27 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
 
   const delMsg = useMutation({
     mutationFn: (id: string) => api.del(`/inbox/messages/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['inbox'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['inbox'] });
+      toast.success('Unsent message deleted');
+    },
+    onError: toast.error,
+  });
+  const delUnsent = useMutation({
+    mutationFn: () => api.del<{ deleted: number }>(`/inbox/customers/${customerId}/unsent`),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['inbox'] });
+      toast.success(`${r.deleted} unsent message(s) deleted`);
+    },
     onError: toast.error,
   });
 
   // AI copilot: drafts only – the consultant edits and sends.
   const ai = useQuery<{ available: boolean; features?: { copilotEnabled?: boolean; attachmentParseEnabled?: boolean } }>({ queryKey: ['automation', 'ai'], queryFn: () => api.get('/automations/ai/status'), staleTime: 300_000 });
   const [suggestions, setSuggestions] = useState<{ replies: { tone: string; text: string }[]; intent?: string; missingInfo?: string[] } | null>(null);
-  useEffect(() => setSuggestions(null), [customerId]);
+  useEffect(() => {
+    setSuggestions(null);
+  }, [customerId]);
   const suggest = useMutation({
     mutationFn: () => api.post<{ ok: boolean; reason?: string; replies?: { tone: string; text: string }[]; intent?: string; missingInfo?: string[] }>(`/inbox/customers/${customerId}/ai-replies`, {}),
     onSuccess: (r) => (r.ok && r.replies ? setSuggestions({ replies: r.replies, intent: r.intent, missingInfo: r.missingInfo }) : toast.info(r.reason || 'No suggestion available')),
@@ -656,6 +673,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
   const sentLabel = via === 'EMAIL' ? 'Email' : via === 'MESSENGER' ? 'Messenger reply' : via === 'INSTAGRAM' ? 'Instagram reply' : 'WhatsApp message';
   const missing = unfilledVars(text);
   const submit = () => (text.trim() || file) && !missing.length && !send.isPending && send.mutate();
+  const unsentCount = data.messages.filter((m: any) => isUnsent(m)).length;
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
@@ -695,6 +713,14 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
         )}
       </header>
 
+      {unsentCount > 0 && (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-900">
+          <span>{unsentCount} message(s) here were not sent.</span>
+          <button type="button" className="font-semibold text-red-700 underline" disabled={delUnsent.isPending} onClick={() => confirm(`Delete all ${unsentCount} unsent message(s) with ${c.name}?`) && delUnsent.mutate()}>
+            Delete all unsent
+          </button>
+        </div>
+      )}
       <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto bg-[#F4F1EA] p-4 dark:bg-navy-900">
         {data.messages.length ? (
           data.messages.map((m: any) => <Bubble key={m.id} m={m} onDelete={(id) => delMsg.mutate(id)} onAiParse={ai.data?.available && ai.data.features?.attachmentParseEnabled !== false ? (id) => parse.mutate(id) : undefined} aiBusy={parse.isPending && parse.variables === m.id} />)
