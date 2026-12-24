@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import {
   LayoutDashboard, Users, KanbanSquare, Package, CalendarCheck, Wallet, PhoneCall, MessageCircle, UserRound, Truck, Handshake, Star, BarChart3, Settings, Search, Bell, Plus,
-  Menu, X, LogOut, ChevronsLeft, ChevronsRight, FileText, ClipboardList, Workflow,
+  Menu, X, LogOut, ChevronsLeft, ChevronsRight, FileText, ClipboardList, Workflow, Bot,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../services/api';
 import { Avatar, Logo } from '../components/ui';
 import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } from '../components/ChannelIcons';
 import { QuickAddEnquiry } from '../components/QuickAddEnquiry';
+import { AssistantPanel } from '../components/AssistantPanel';
 import { ago } from '../utils/format';
 
 interface NavItem {
@@ -60,6 +61,19 @@ export default function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('tb-sidebar') === 'collapsed');
   const [quickAdd, setQuickAdd] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const closeAssistant = useCallback(() => setAssistantOpen(false), []);
+  useEffect(() => {
+    // Ctrl/⌘ + J opens the CRM assistant from any page
+    const h = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setAssistantOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
   const loc = useLocation();
 
   useEffect(() => setMobileOpen(false), [loc.pathname]);
@@ -137,6 +151,11 @@ export default function AppLayout() {
                 <Plus className="h-4 w-4" /> New Enquiry
               </button>
             )}
+            {can('assistant.use') && (
+              <button className="btn-ghost !px-2 text-forest" onClick={() => setAssistantOpen(true)} aria-label="CRM assistant" title="CRM assistant (Ctrl + J)">
+                <Bot className="h-5 w-5" />
+              </button>
+            )}
             {can('inbox.use') && (
               <Link to="/inbox" className="btn-ghost relative !px-2" aria-label="WhatsApp inbox">
                 <MessageCircle className="h-5 w-5 text-wa-from" />
@@ -160,6 +179,7 @@ export default function AppLayout() {
         </button>
       )}
       <QuickAddEnquiry open={quickAdd} onClose={() => setQuickAdd(false)} />
+      {can('assistant.use') && <AssistantPanel open={assistantOpen} onClose={closeAssistant} />}
     </div>
   );
 }

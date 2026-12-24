@@ -35,6 +35,8 @@ import settingsRoutes from './routes/settings.routes';
 import miscRoutes from './routes/misc.routes';
 import legalRoutes from './routes/legal.routes';
 import automationRoutes from './routes/automations.routes';
+import assistantRoutes from './routes/assistant.routes';
+import { registerInternalApp } from './services/assistant/internalApi';
 
 export function createApp() {
   const app = express();
@@ -112,6 +114,7 @@ export function createApp() {
   app.use('/api/follow-ups', followUpRoutes);
   app.use('/api/inbox', inboxRoutes);
   app.use('/api/automations', automationRoutes);
+  app.use('/api/assistant', assistantRoutes);
   app.use('/api/marketplace', agentRoutes);
   app.use('/api/reviews', reviewRoutes);
   app.use('/api/reports', reportRoutes);
@@ -121,6 +124,7 @@ export function createApp() {
   app.use('/api', notFoundHandler);
   serveFrontend(app);
   app.use(errorHandler);
+  registerInternalApp(app); // the CRM assistant calls the API through this same app
   return app;
 }
 

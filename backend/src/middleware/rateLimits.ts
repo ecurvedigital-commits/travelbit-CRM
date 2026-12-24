@@ -1,4 +1,5 @@
 import rateLimit from 'express-rate-limit';
+import { isInternalRequest } from '../services/assistant/internalApi';
 
 const isTest = process.env.NODE_ENV === 'test';
 const json = (message: string) => ({ error: { message } });
@@ -8,6 +9,8 @@ export const apiLimiter = rateLimit({
   limit: isTest ? 10_000 : 600,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
+  // the CRM assistant's own loopback calls (still authenticated as the user) – see assistant/internalApi.ts
+  skip: (req) => isInternalRequest(req.headers),
   message: json('Too many requests'),
 });
 

@@ -1416,3 +1416,52 @@ model AutomationApproval {
   @@index([status, createdAt])
   @@index([entityType, entityId])
 }
+
+// ───────────── Claude CRM assistant ─────────────
+
+enum AssistantActionStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  FAILED
+}
+
+/// One assistant conversation of one staff member. `messages` is the exact Claude
+/// message history (append-only, thinking blocks kept unchanged).
+model AssistantChat {
+  id        String            @id @default(cuid())
+  userId    String
+  title     String            @default("New chat")
+  model     String
+  messages  Json              @default("[]")
+  /// Facts written into the system prompt when the chat started (kept stable for caching)
+  context   String
+  tokensIn  Int               @default(0)
+  tokensOut Int               @default(0)
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  actions   AssistantAction[]
+
+  @@index([userId, updatedAt])
+}
+
+/// A change the assistant proposed (create, update, send…). Nothing happens until the user confirms.
+model AssistantAction {
+  id         String                @id @default(cuid())
+  chatId     String
+  chat       AssistantChat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  userId     String
+  toolUseId  String
+  tool       String
+  input      Json
+  summary    String
+  status     AssistantActionStatus @default(PENDING)
+  result     Json?
+  error      String?
+  /// false until the outcome has been reported back to the model on the next turn
+  reported   Boolean               @default(false)
+  createdAt  DateTime              @default(now())
+  decidedAt  DateTime?
+
+  @@index([chatId, status])
+}

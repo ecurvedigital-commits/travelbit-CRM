@@ -2,7 +2,7 @@ import { prisma } from '../lib/prisma';
 import { decrypt, encrypt } from '../lib/crypto';
 import { env } from '../config/env';
 
-export type Provider = 'meta_app' | 'whatsapp' | 'whatsapp2' | 'meta_leads' | 'instagram' | 'smtp' | 'gmail' | 'automation';
+export type Provider = 'meta_app' | 'whatsapp' | 'whatsapp2' | 'meta_leads' | 'instagram' | 'smtp' | 'gmail' | 'automation' | 'claude';
 
 type FieldDef = { key: string; label: string; secret?: boolean; optional?: boolean };
 
@@ -62,6 +62,10 @@ export const PROVIDER_FIELDS: Record<Provider, FieldDef[]> = {
     { key: 'inboundSecret', label: 'Webhook secret (for FastAPI / n8n X-TB-Webhook-Secret)', secret: true, optional: true },
     { key: 'verifyUrl', label: 'Lead Verification URL (FastAPI / n8n POST endpoint, optional)', optional: true },
     { key: 'outboundUrl', label: 'Outbound n8n / FastAPI Webhook URL (optional)', optional: true },
+  ],
+  claude: [
+    { key: 'apiKey', label: 'Claude API key (sk-ant-…, from platform.claude.com)', secret: true },
+    { key: 'model', label: 'Model (blank = claude-opus-5-6)', optional: true },
   ],
 };
 

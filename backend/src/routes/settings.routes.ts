@@ -329,6 +329,20 @@ r.post(
         const parts = [hasGemini ? 'Gemini AI lead filter ready' : null, hasSecret ? 'FastAPI / n8n webhook ready' : null].filter(Boolean);
         return { ok: true, detail: parts.join(' · ') };
       },
+      claude: async () => {
+        const c = await getCredentials<{ apiKey?: string; model?: string }>('claude');
+        const key = c?.config.apiKey?.trim();
+        if (!key) return { ok: false, detail: 'Enter the Claude API key first' };
+        const model = c?.config.model?.trim() || 'claude-opus-5-6';
+        try {
+          const { default: Anthropic } = await import('@anthropic-ai/sdk');
+          const m = await new Anthropic({ apiKey: key, maxRetries: 0, timeout: 10_000 }).models.retrieve(model);
+          return { ok: true, detail: `Claude ready – ${m.display_name ?? m.id}` };
+        } catch (e) {
+          const status = (e as { status?: number }).status;
+          return { ok: false, detail: status === 401 ? 'Claude API key invalid' : status === 404 ? `Model "${model}" not available for this key` : `Could not reach the Claude API${status ? ` (HTTP ${status})` : ''}` };
+        }
+      },
     };
     const result = await verifiers[provider]();
     await setStatus(provider, result.ok, result.ok ? undefined : result.detail);

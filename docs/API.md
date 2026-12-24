@@ -154,6 +154,22 @@ Related endpoints on other modules:
 
 The customer thread (`GET /api/inbox/customers/:id/thread`) also returns `serviceWindow: { WHATSAPP|INSTAGRAM|MESSENGER: { open, expiresAt, lastInboundAt } }`. `PUT /api/settings/automation` accepts the same validated body as `PUT /api/automations/settings`.
 
+## CRM assistant (Claude) – `/api/assistant` (permission `assistant.use`: every staff role except partner agents)
+
+Chats are private to their owner. The assistant reads and prepares changes through this same API, signed in as the user, so it has the same permissions and record scope. A change runs only when the user confirms its card.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | /status | `{available, model, reason}`. The Claude key comes from Settings → Integrations → Claude, or `ANTHROPIC_API_KEY` on the server |
+| GET/POST | /chats | List or start chats |
+| GET/DELETE | /chats/:id | `{items: [{role, text, tools?}], actions, usage}` |
+| POST | /chats/:id/messages `{text}` | One assistant turn → `{reply, actions}`. A failed turn saves nothing. |
+| POST | /actions/:id/confirm · /actions/:id/reject | Runs or cancels one proposed change, at most once. The outcome is reported to the model on the next turn. |
+
+**Read tools:** search, enquiries, customers, conversation, bookings, follow-ups, quotations, packages, lookups, dashboard, reports.
+
+**Write tools (need confirmation):** create/update enquiry, change status, assign, note, log call, schedule/complete/reschedule follow-up, message customer, draft quotations, send quotation. The assistant has no tools for money: payments, refunds, invoices and vouchers stay manual.
+
 ## Settings – `/api/settings`
 
 | Method | Path | Permission |

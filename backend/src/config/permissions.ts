@@ -48,6 +48,7 @@ export const PERMISSIONS = {
   'audit.read': 'View audit log',
   'automation.read': 'View automations and logs',
   'automation.manage': 'Configure automation rules, schedules and broadcasts',
+  'assistant.use': 'Use the Claude CRM assistant',
 } as const;
 
 export type PermissionKey = keyof typeof PERMISSIONS;
@@ -57,6 +58,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
   SUPER_ADMIN: ALL,
   ADMIN: ALL.filter((p) => !['settings.system', 'audit.read', 'agent.portal'].includes(p)),
   SALES_MANAGER: [
+    'assistant.use',
     'dashboard.read',
     'enquiry.read.all',
     'enquiry.create',
@@ -86,6 +88,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
     'automation.read',
   ],
   CONSULTANT: [
+    'assistant.use',
     'dashboard.read',
     'enquiry.read.own',
     'enquiry.create',
@@ -104,6 +107,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
     'review.read',
   ],
   OPERATIONS: [
+    'assistant.use',
     'dashboard.read',
     'customer.read',
     'customer.update',
@@ -117,6 +121,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
     'inbox.use',
   ],
   ACCOUNTS: [
+    'assistant.use',
     'dashboard.read',
     'customer.read',
     'booking.read',

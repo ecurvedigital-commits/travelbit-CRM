@@ -1,0 +1,367 @@
+/**
+ * Claude CRM assistant – a slide-over chat available on every page.
+ * It looks things up as the signed-in user; every change it prepares appears as a card
+ * that does nothing until the user presses Confirm.
+ */
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import clsx from 'clsx';
+import { Bot, Check, History, Loader2, Plus, Send, Trash2, X } from 'lucide-react';
+import { api } from '../services/api';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from './ui';
+
+interface Item { role: 'user' | 'assistant'; text: string; tools?: string[] }
+interface Action { id: string; tool: string; summary: string; input: Record<string, unknown>; status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'FAILED'; error: string | null; result: unknown; createdAt: string }
+interface Chat { id: string; title: string; items: Item[]; actions: Action[] }
+
+const TOOL_LABEL: Record<string, string> = {
+  search_crm: 'searched the CRM',
+  list_enquiries: 'listed enquiries',
+  get_enquiry: 'opened an enquiry',
+  get_customer_conversation: 'read the conversation',
+  list_customers: 'searched customers',
+  get_customer: 'opened a customer',
+  list_bookings: 'listed bookings',
+  get_booking: 'opened a booking',
+  list_follow_ups: 'checked follow-ups',
+  list_quotations: 'listed quotations',
+  get_quotation: 'opened a quotation',
+  list_packages: 'checked packages',
+  get_lookups: 'loaded reference data',
+  dashboard_summary: 'read the dashboard',
+  run_report: 'ran a report',
+};
+const SUGGESTIONS = ['What are my follow-ups today?', 'Show my new HOT leads', 'Which bookings have a balance due this week?', 'Draft a WhatsApp reply to my latest enquiry'];
+const STORE = 'tb-assistant-chat';
+
+export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [chatId, setChatId] = useState<string | null>(() => localStorage.getItem(STORE));
+  const [text, setText] = useState('');
+  const [showHistory, setShowHistory] = useState(false);
+  const [optimistic, setOptimistic] = useState<string | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+
+  const status = useQuery<{ available: boolean; model: string | null; reason: string | null }>({ queryKey: ['assistant', 'status'], queryFn: () => api.get('/assistant/status'), enabled: open, staleTime: 60_000 });
+  const chats = useQuery<{ id: string; title: string; updatedAt: string }[]>({ queryKey: ['assistant', 'chats'], queryFn: () => api.get('/assistant/chats'), enabled: open && showHistory });
+  const chat = useQuery<Chat>({
+    queryKey: ['assistant', 'chat', chatId],
+    queryFn: () => api.get(`/assistant/chats/${chatId}`),
+    enabled: open && !!chatId,
+    retry: false,
+  });
+  useEffect(() => {
+    if (chat.error) {
+      localStorage.removeItem(STORE);
+      setChatId(null);
+    }
+  }, [chat.error]);
+  useEffect(() => {
+    if (chatId) localStorage.setItem(STORE, chatId);
+  }, [chatId]);
+
+  const create = useMutation({ mutationFn: () => api.post<Chat>('/assistant/chats', {}) });
+  const send = useMutation({
+    mutationFn: async (t: string) => {
+      const id = chatId ?? (await create.mutateAsync()).id;
+      if (!chatId) setChatId(id);
+      return api.post<{ reply: string; actions: Action[] }>(`/assistant/chats/${id}/messages`, { text: t }).then((r) => ({ ...r, id }));
+    },
+    onMutate: (t) => setOptimistic(t),
+    onSettled: (r) => {
+      setOptimistic(null);
+      qc.invalidateQueries({ queryKey: ['assistant', 'chat', r?.id ?? chatId] });
+      qc.invalidateQueries({ queryKey: ['assistant', 'chats'] });
+    },
+    onError: (e, t) => {
+      setText(t);
+      toast.error(e);
+    },
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, verb }: { id: string; verb: 'confirm' | 'reject' }) => api.post<Action>(`/assistant/actions/${id}/${verb}`, {}),
+    onSuccess: (a) => {
+      qc.invalidateQueries({ queryKey: ['assistant', 'chat', chatId] });
+      // the change happened through the normal CRM API – refresh what the user may be looking at
+      for (const k of ['enquiry', 'enquiries', 'follow-ups', 'inbox', 'quotation', 'quotations', 'booking', 'dashboard']) qc.invalidateQueries({ queryKey: [k] });
+      if (a.status === 'CONFIRMED') toast.success(resultLine(a) ?? 'Done');
+      else if (a.status === 'FAILED') toast.error(a.error ?? 'It did not work');
+      else toast.info('Cancelled');
+    },
+    onError: toast.error,
+  });
+  const del = useMutation({
+    mutationFn: (id: string) => api.del(`/assistant/chats/${id}`),
+    onSuccess: (_r, id) => {
+      if (id === chatId) setChatId(null);
+      qc.invalidateQueries({ queryKey: ['assistant', 'chats'] });
+    },
+    onError: toast.error,
+  });
+
+  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [chat.data?.items.length, chat.data?.actions.length, optimistic, open]);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [open, onClose]);
+  if (!open) return null;
+
+  const submit = (t = text) => {
+    const v = t.trim();
+    if (!v || send.isPending) return;
+    setText('');
+    send.mutate(v);
+  };
+  const items = chat.data?.items ?? [];
+  const actions = chat.data?.actions ?? [];
+  const unavailable = status.data && !status.data.available;
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex justify-end bg-navy/30 backdrop-blur-[1px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <aside role="dialog" aria-label="CRM assistant" className="animate-pop-in flex h-full w-full max-w-[460px] flex-col bg-white shadow-lift">
+        <header className="flex items-center gap-2 border-b border-ink-line px-4 py-3">
+          <div className="grid h-8 w-8 place-items-center rounded-full bg-forest text-white">
+            <Bot className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-bold">{chat.data?.title && chat.data.title !== 'New chat' ? chat.data.title : 'CRM assistant'}</div>
+            <div className="text-[11px] text-ink-muted">Claude · looks up and prepares; you confirm every change</div>
+          </div>
+          <button className="btn-ghost btn-sm !px-2" title="Chat history" aria-label="Chat history" onClick={() => setShowHistory((v) => !v)}>
+            <History className="h-4 w-4" />
+          </button>
+          <button className="btn-ghost btn-sm !px-2" title="New chat" aria-label="New chat" onClick={() => { setChatId(null); setShowHistory(false); localStorage.removeItem(STORE); }}>
+            <Plus className="h-4 w-4" />
+          </button>
+          <button className="btn-ghost btn-sm !px-2" onClick={onClose} aria-label="Close">
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        {showHistory && (
+          <div className="max-h-64 overflow-y-auto border-b border-ink-line bg-slate-50 text-sm">
+            {chats.isLoading ? (
+              <div className="p-3 text-ink-muted">Loading…</div>
+            ) : !chats.data?.length ? (
+              <div className="p-3 text-ink-muted">No earlier chats.</div>
+            ) : (
+              chats.data.map((c) => (
+                <div key={c.id} className={clsx('flex items-center gap-2 px-4 py-2 hover:bg-white', c.id === chatId && 'bg-white font-semibold')}>
+                  <button className="min-w-0 flex-1 truncate text-left" onClick={() => { setChatId(c.id); setShowHistory(false); }}>
+                    {c.title}
+                  </button>
+                  <span className="shrink-0 text-[11px] text-ink-faint">{new Date(c.updatedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span>
+                  <button className="shrink-0 text-ink-faint hover:text-danger" aria-label="Delete chat" onClick={() => confirm('Delete this chat?') && del.mutate(c.id)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        <div className="scroll-thin min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#F7F5F0] p-4">
+          {unavailable && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {status.data!.reason}
+              {can('settings.system') && (
+                <div className="mt-1">
+                  <Link to="/settings?tab=integrations" className="font-semibold underline" onClick={onClose}>
+                    Open Settings → Integrations
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
+          {!items.length && !optimistic && !unavailable && (
+            <div className="space-y-3 pt-6 text-center">
+              <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-mint text-forest">
+                <Bot className="h-6 w-6" />
+              </div>
+              <div className="font-semibold">How can I help?</div>
+              <div className="mx-auto max-w-xs text-xs text-ink-muted">Ask about leads, follow-ups, quotations, bookings or payments – or ask me to add a note, schedule a follow-up, draft a quote or reply to a customer.</div>
+              <div className="flex flex-col gap-1.5 pt-2">
+                {SUGGESTIONS.map((s) => (
+                  <button key={s} className="rounded-xl border border-ink-line bg-white px-3 py-2 text-left text-sm hover:bg-mint-soft" onClick={() => submit(s)}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {items.map((m, i) => (
+            <Bubble key={i} item={m} />
+          ))}
+          {optimistic && <Bubble item={{ role: 'user', text: optimistic }} />}
+          {send.isPending && (
+            <div className="flex items-center gap-2 text-xs text-ink-muted">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Working on it – looking things up in the CRM…
+            </div>
+          )}
+          {actions.map((a) => (
+            <ActionCard key={a.id} a={a} busy={decide.isPending && decide.variables?.id === a.id} onDecide={(verb) => decide.mutate({ id: a.id, verb })} />
+          ))}
+          <div ref={end} />
+        </div>
+
+        <footer className="border-t border-ink-line p-3">
+          <div className="flex gap-2">
+            <textarea
+              className="input min-h-[44px] flex-1 resize-none"
+              rows={2}
+              placeholder={unavailable ? 'The assistant is not set up yet' : 'Ask or tell the assistant… (Enter to send, Shift+Enter for a new line)'}
+              value={text}
+              disabled={!!unavailable}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+            />
+            <button className="btn-forest shrink-0 self-end" disabled={!text.trim() || send.isPending || !!unavailable} onClick={() => submit()} aria-label="Send">
+              <Send className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-1 text-[10px] text-ink-faint">AI can make mistakes – check the cards before you confirm.</div>
+        </footer>
+      </aside>
+    </div>,
+    document.body,
+  );
+}
+
+function Bubble({ item }: { item: Item }) {
+  const user = item.role === 'user';
+  return (
+    <div className={clsx('flex', user ? 'justify-end' : 'justify-start')}>
+      <div className={clsx('max-w-[88%] rounded-2xl px-3 py-2 text-sm shadow-sm', user ? 'rounded-br-sm bg-forest text-white' : 'rounded-bl-sm bg-white text-ink')}>
+        {!!item.tools?.length && (
+          <div className="mb-1 flex flex-wrap gap-1">
+            {[...new Set(item.tools)].filter((t) => TOOL_LABEL[t]).map((t) => (
+              <span key={t} className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-ink-muted">
+                {TOOL_LABEL[t]}
+              </span>
+            ))}
+          </div>
+        )}
+        {item.text ? <RichText text={item.text} /> : !user && <span className="text-xs text-ink-muted">Prepared the changes below.</span>}
+      </div>
+    </div>
+  );
+}
+
+const FIELD_LABEL: Record<string, string> = { enquiryId: 'Enquiry', customerId: 'Customer', bookingId: 'Booking', quotationId: 'Quotation', followUpId: 'Follow-up', assignedToId: 'Assign to', dueAt: 'When', body: 'Note', text: 'Message' };
+const ID_KEYS = new Set(['enquiryId', 'customerId', 'bookingId', 'quotationId', 'followUpId', 'assignedToId', 'destinationId', 'packageId']);
+
+function ActionCard({ a, busy, onDecide }: { a: Action; busy: boolean; onDecide: (verb: 'confirm' | 'reject') => void }) {
+  const tone = { PENDING: 'border-saffron/60 bg-white', CONFIRMED: 'border-emerald-200 bg-emerald-50/60', REJECTED: 'border-ink-line bg-slate-50 opacity-70', FAILED: 'border-red-200 bg-red-50/60' }[a.status];
+  const rows = Object.entries(a.input).filter(([k, v]) => v !== '' && v != null && !ID_KEYS.has(k));
+  const link = a.input.enquiryId ? `/enquiries/${a.input.enquiryId}` : a.input.bookingId ? `/bookings/${a.input.bookingId}` : a.input.quotationId ? `/quotations/${a.input.quotationId}` : a.input.customerId ? `/customers/${a.input.customerId}` : null;
+  return (
+    <div className={clsx('rounded-xl border p-3 text-sm shadow-sm', tone)}>
+      <div className="flex items-start gap-2">
+        <span className="mt-0.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-ink-muted">{a.tool.replace(/_/g, ' ')}</span>
+        <div className="min-w-0 flex-1 font-semibold">{a.summary}</div>
+      </div>
+      {!!rows.length && (
+        <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-xs">
+          {rows.map(([k, v]) => (
+            <Fragment key={k}>
+              <dt className="font-semibold capitalize text-ink-muted">{FIELD_LABEL[k] ?? k.replace(/([A-Z])/g, ' $1').toLowerCase()}</dt>
+              <dd className="whitespace-pre-wrap break-words">{k === 'dueAt' || k === 'nextDueAt' ? fmtDate(String(v)) : Array.isArray(v) ? v.join(', ') : String(v)}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
+      {link && (
+        <Link to={link} className="mt-1 inline-block text-xs font-semibold text-forest underline">
+          Open record
+        </Link>
+      )}
+      {a.status === 'PENDING' ? (
+        <div className="mt-3 flex justify-end gap-2">
+          <button className="btn-outline btn-sm" disabled={busy} onClick={() => onDecide('reject')}>
+            Cancel
+          </button>
+          <button className="btn-primary btn-sm" disabled={busy} onClick={() => onDecide('confirm')}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Confirm
+          </button>
+        </div>
+      ) : (
+        <div className={clsx('mt-2 text-xs font-semibold', a.status === 'CONFIRMED' ? 'text-emerald-700' : a.status === 'FAILED' ? 'text-red-700' : 'text-ink-muted')}>
+          {a.status === 'CONFIRMED' ? `Done${resultLine(a) ? ` – ${resultLine(a)}` : ''}` : a.status === 'FAILED' ? `Failed – ${a.error}` : 'Cancelled'}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const fmtDate = (s: string) => {
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
+/** One honest line about what the CRM did (e.g. a message saved but not delivered). */
+function resultLine(a: Action): string | null {
+  const r = (a.result ?? {}) as Record<string, unknown>;
+  if (a.tool === 'send_customer_message' || a.tool === 'send_quotation') {
+    if (r.sent === true) return 'sent';
+    if (r.status === 'LOGGED') return 'saved';
+    if (r.sent === false) return `not delivered automatically${r.reason ? ` (${r.reason})` : ''}${r.fallbackUrl ? ' – open the chat to send it manually' : ''}`;
+  }
+  if (a.tool === 'draft_quotations' && Array.isArray(r.quotations)) return `${r.quotations.length} draft(s) created`;
+  if (a.tool === 'create_enquiry' && typeof r.code === 'string') return `created ${r.code}`;
+  return null;
+}
+
+/** Minimal, safe Markdown: paragraphs, bullet / numbered lists, **bold**, `code`. */
+function RichText({ text }: { text: string }) {
+  const blocks: ReactNode[] = [];
+  let list: { ordered: boolean; items: string[] } | null = null;
+  const flush = () => {
+    if (!list) return;
+    const L = list;
+    blocks.push(
+      L.ordered ? (
+        <ol key={blocks.length} className="ml-4 list-decimal space-y-0.5">{L.items.map((t, i) => <li key={i}>{inline(t)}</li>)}</ol>
+      ) : (
+        <ul key={blocks.length} className="ml-4 list-disc space-y-0.5">{L.items.map((t, i) => <li key={i}>{inline(t)}</li>)}</ul>
+      ),
+    );
+    list = null;
+  };
+  for (const line of text.split('\n')) {
+    const b = line.match(/^\s*[-*•]\s+(.*)$/);
+    const n = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (b || n) {
+      const ordered = !!n;
+      if (!list || list.ordered !== ordered) {
+        flush();
+        list = { ordered, items: [] };
+      }
+      list.items.push((b ?? n)![1]);
+      continue;
+    }
+    flush();
+    if (!line.trim()) continue;
+    const h = line.match(/^#{1,4}\s+(.*)$/);
+    blocks.push(h ? <div key={blocks.length} className="font-bold">{inline(h[1])}</div> : <p key={blocks.length}>{inline(line)}</p>);
+  }
+  flush();
+  return <div className="space-y-1.5 break-words [overflow-wrap:anywhere]">{blocks}</div>;
+}
+
+function inline(s: string): ReactNode[] {
+  return s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
+    part.startsWith('**') && part.endsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> : part.startsWith('`') && part.endsWith('`') ? <code key={i} className="rounded bg-slate-100 px-1 text-[12px]">{part.slice(1, -1)}</code> : <Fragment key={i}>{part}</Fragment>,
+  );
+}

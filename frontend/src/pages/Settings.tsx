@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Copy, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Smartphone, Trash2, Webhook, XCircle } from 'lucide-react';
+import { Bot, CheckCircle2, Copy, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Smartphone, Trash2, Webhook, XCircle } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Select, Textarea, useToast } from '../components/ui';
@@ -890,6 +890,11 @@ const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?:
     subtitle: 'A second mailbox, e.g. Gmail with an App Password (smtp.gmail.com, port 465, TLS true). Choose it in the chat’s “From”, and it is used automatically if account 1 is offline.',
     icon: <GmailIcon className="h-5 w-5" />,
   },
+  claude: {
+    title: 'Claude API',
+    subtitle: 'API key from platform.claude.com → API keys. Stored encrypted; staff never see it. Default model claude-opus-5-6 (needs the organisation’s standard 30-day data retention). Usage is billed to your Anthropic account.',
+    icon: <Bot className="h-5 w-5 text-forest" />,
+  },
   automation: {
     title: 'FastAPI / n8n Lead Webhook',
     subtitle: 'Push verified leads into POST /api/webhooks/leads (X-TB-Webhook-Secret), verify incoming email/social messages via Lead Verification URL (expects {"valid": true/false}), and trigger an outbound webhook on new leads.',
@@ -904,6 +909,7 @@ const PROVIDER_GROUPS: { title: string; hint: string; keys: string[] }[] = [
   { title: 'Facebook & Instagram', hint: 'Messenger and Instagram DMs in the chat, plus Lead Ad forms as enquiries.', keys: ['meta_leads', 'instagram'] },
   { title: 'Email', hint: 'Two sending accounts. Staff pick the “From” account in the chat.', keys: ['smtp', 'gmail'] },
   { title: 'Automation (FastAPI & n8n)', hint: 'Two-way webhook sync for external FastAPI services and n8n workflows.', keys: ['automation'] },
+  { title: 'Claude AI assistant', hint: 'The chat assistant (robot icon in the top bar, Ctrl + J) that looks up CRM data and prepares changes for staff to confirm.', keys: ['claude'] },
 ];
 
 function Integrations() {

@@ -1,0 +1,201 @@
+/**
+ * Claude CRM assistant, end-to-end with a scripted Claude transport (no network):
+ * reads go through the real API as the user (RBAC + scoping), writes wait for Confirm.
+ */
+import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import request from 'supertest';
+import type { Express } from 'express';
+import type Anthropic from '@anthropic-ai/sdk';
+import { resetDatabase, getApp, createUser, login, auth } from './helpers';
+
+let app: Express;
+let prisma: typeof import('../../src/lib/prisma').prisma;
+let S: typeof import('../../src/services/assistant/assistant');
+const T: Record<string, string> = {};
+const U: Record<string, { id: string; email: string }> = {};
+const E: Record<string, { id: string; code: string; customerId: string | null }> = {};
+
+type Body = Anthropic.Beta.MessageCreateParamsNonStreaming;
+const requests: Body[] = [];
+let script: ((body: Body) => Anthropic.Beta.BetaMessage)[] = [];
+
+const msg = (content: unknown[], stop_reason: string): Anthropic.Beta.BetaMessage =>
+  ({ id: `msg_${requests.length}`, type: 'message', role: 'assistant', model: 'claude-opus-5-6', content, stop_reason, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) as unknown as Anthropic.Beta.BetaMessage;
+const toolUse = (id: string, name: string, input: Record<string, unknown>) => ({ type: 'tool_use', id, name, input });
+const text = (t: string) => ({ type: 'text', text: t });
+/** tool_result blocks the CRM sent back in the last request */
+const lastResults = (body: Body) => {
+  const last = body.messages[body.messages.length - 1];
+  return (Array.isArray(last.content) ? last.content : []).filter((b) => b.type === 'tool_result') as Anthropic.Beta.BetaToolResultBlockParam[];
+};
+
+beforeAll(async () => {
+  await resetDatabase();
+  prisma = (await import('../../src/lib/prisma')).prisma;
+  S = await import('../../src/services/assistant/assistant');
+  S.__setAssistantTransport(async (body) => {
+    requests.push(JSON.parse(JSON.stringify(body)));
+    const next = script.shift();
+    if (!next) throw new Error('unexpected Claude call');
+    return next(body);
+  });
+  app = await getApp();
+  for (const role of ['SUPER_ADMIN', 'PARTNER_AGENT'] as const) {
+    U[role] = await createUser(role);
+    T[role] = (await login(app, U[role].email)).token;
+  }
+  U.C1 = await createUser('CONSULTANT', { name: 'Consultant One' });
+  U.C2 = await createUser('CONSULTANT', { name: 'Consultant Two' });
+  T.C1 = (await login(app, U.C1.email)).token;
+  for (const [k, phone, who] of [['mine', '9811100001', 'C1'], ['other', '9811100002', 'C2']] as const) {
+    const res = await request(app).post('/api/enquiries').set(auth(T.SUPER_ADMIN)).send({ name: `Ravi ${k}`, phone, source: 'CALL', packageInterest: 'Kedarnath Yatra' });
+    expect(res.status).toBe(201);
+    const id = res.body.id ?? res.body.enquiry?.id;
+    expect((await request(app).post(`/api/enquiries/${id}/assign`).set(auth(T.SUPER_ADMIN)).send({ assignedToId: U[who].id })).status).toBe(200);
+    E[k] = await prisma.enquiry.findUniqueOrThrow({ where: { id }, select: { id: true, code: true, customerId: true } });
+  }
+});
+
+afterAll(async () => {
+  S?.__setAssistantTransport(null);
+  await prisma?.$disconnect();
+});
+
+async function newChat(token: string) {
+  const res = await request(app).post('/api/assistant/chats').set(auth(token));
+  expect(res.status).toBe(201);
+  return res.body.id as string;
+}
+
+describe('Claude CRM assistant', () => {
+  it('partner agents cannot use it', async () => {
+    expect((await request(app).get('/api/assistant/chats').set(auth(T.PARTNER_AGENT))).status).toBe(403);
+  });
+
+  it('reads CRM data as the user – a consultant only sees their own enquiries', async () => {
+    const chatId = await newChat(T.C1);
+    script = [
+      () => msg([toolUse('tu_1', 'list_enquiries', { query: 'Ravi' })], 'tool_use'),
+      (body) => {
+        const [r] = lastResults(body);
+        expect(r.is_error).toBeFalsy();
+        expect(String(r.content)).toContain(E.mine.code);
+        expect(String(r.content)).not.toContain(E.other.code); // scoped by the real route
+        return msg([text(`You have ${E.mine.code}.`)], 'end_turn');
+      },
+    ];
+    const res = await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'Show my Ravi leads' });
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toContain(E.mine.code);
+    expect(res.body.actions).toEqual([]);
+    // the request is built as documented: tools are strict, adaptive defaults, refusal fallback, caching
+    const first = requests[requests.length - 2];
+    expect(first.model).toBe('claude-opus-5-6');
+    expect(first.tools!.every((t) => (t as { strict?: boolean }).strict === true)).toBe(true);
+    expect(first.tools!.some((t) => (t as { name: string }).name === 'run_report')).toBe(false); // no report.read for consultants
+    expect(first.fallbacks).toBe('default');
+    expect(first.output_config?.effort).toBe('medium');
+
+    const view = await request(app).get(`/api/assistant/chats/${chatId}`).set(auth(T.C1));
+    expect(view.body.items.map((i: { role: string }) => i.role)).toEqual(['user', 'assistant']);
+    expect(view.body.items[0].text).toBe('Show my Ravi leads');
+    expect(view.body.items[1].tools).toEqual(['list_enquiries']);
+  });
+
+  it('a write is only proposed; Confirm runs it through the real route, and the outcome is reported next turn', async () => {
+    const chatId = await newChat(T.C1);
+    script = [
+      () => msg([text('Preparing the note.'), toolUse('tu_n', 'add_enquiry_note', { summary: 'Add note: customer wants helicopter', enquiryId: E.mine.id, body: 'Customer wants helicopter for Kedarnath' })], 'tool_use'),
+      (body) => {
+        expect(String(lastResults(body)[0].content)).toMatch(/NOT done yet/);
+        return msg([text('Note ready – please confirm.')], 'end_turn');
+      },
+    ];
+    const res = await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'Note that he wants a helicopter' });
+    expect(res.status).toBe(200);
+    expect(res.body.actions).toHaveLength(1);
+    const action = res.body.actions[0];
+    expect(action.status).toBe('PENDING');
+    expect(await prisma.activity.count({ where: { enquiryId: E.mine.id, type: 'NOTE' } })).toBe(0); // nothing happened yet
+
+    const ok = await request(app).post(`/api/assistant/actions/${action.id}/confirm`).set(auth(T.C1));
+    expect(ok.status).toBe(200);
+    expect(ok.body.status).toBe('CONFIRMED');
+    expect(await prisma.activity.count({ where: { enquiryId: E.mine.id, type: 'NOTE' } })).toBe(1);
+    expect((await request(app).post(`/api/assistant/actions/${action.id}/confirm`).set(auth(T.C1))).status).toBe(400); // never twice
+
+    script = [
+      (body) => {
+        const last = body.messages[body.messages.length - 1];
+        const note = (last.content as Anthropic.Beta.BetaTextBlockParam[])[0].text;
+        expect(note).toContain(action.id);
+        expect(note).toContain('confirmed by the user and done');
+        // earlier assistant content is replayed unchanged
+        expect(JSON.stringify(body.messages)).toContain('Preparing the note.');
+        return msg([text('Done – the note is saved.')], 'end_turn');
+      },
+    ];
+    expect((await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'Did it save?' })).status).toBe(200);
+    expect((await prisma.assistantAction.findUniqueOrThrow({ where: { id: action.id } })).reported).toBe(true);
+  });
+
+  it('a proposal on a record the user cannot see fails immediately, and invalid input is returned as an error', async () => {
+    const chatId = await newChat(T.C1);
+    script = [
+      () => msg([toolUse('tu_x', 'add_enquiry_note', { summary: 'Note', enquiryId: E.other.id, body: 'x' }), toolUse('tu_y', 'change_enquiry_status', { summary: 'Mark lost', enquiryId: E.mine.id, status: 'LOST' })], 'tool_use'),
+      (body) => {
+        const [a, b] = lastResults(body); // both results in ONE user message
+        expect(a.is_error).toBe(true);
+        expect(String(a.content)).toMatch(/not found/i);
+        expect(b.is_error).toBe(true);
+        expect(String(b.content)).toMatch(/lostReason/);
+        return msg([text('I could not do that.')], 'end_turn');
+      },
+    ];
+    const res = await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'Note on the other lead, and mark mine lost' });
+    expect(res.status).toBe(200);
+    expect(res.body.actions).toEqual([]);
+  });
+
+  it('rejecting leaves the record untouched; another user cannot decide or open the chat', async () => {
+    const chatId = await newChat(T.C1);
+    script = [
+      () => msg([toolUse('tu_s', 'change_enquiry_status', { summary: 'Move to CONTACTED', enquiryId: E.mine.id, status: 'CONTACTED' })], 'tool_use'),
+      () => msg([text('Confirm to move it.')], 'end_turn'),
+    ];
+    const res = await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'Mark contacted' });
+    const id = res.body.actions[0].id;
+    expect((await request(app).post(`/api/assistant/actions/${id}/confirm`).set(auth(T.SUPER_ADMIN))).status).toBe(400);
+    expect((await request(app).get(`/api/assistant/chats/${chatId}`).set(auth(T.SUPER_ADMIN))).status).toBe(404);
+    const rej = await request(app).post(`/api/assistant/actions/${id}/reject`).set(auth(T.C1));
+    expect(rej.body.status).toBe('REJECTED');
+    expect((await prisma.enquiry.findUniqueOrThrow({ where: { id: E.mine.id } })).status).toBe('NEW');
+  });
+
+  it('a failed turn (refusal) saves nothing, so the history stays valid', async () => {
+    const chatId = await newChat(T.C1);
+    script = [() => msg([], 'refusal')];
+    const res = await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'something' });
+    expect(res.status).toBe(400);
+    expect((await prisma.assistantChat.findUniqueOrThrow({ where: { id: chatId } })).messages).toEqual([]);
+  });
+
+  it('a schema-enforcement failure is discarded and retried once', async () => {
+    const chatId = await newChat(T.C1);
+    script = [() => msg([toolUse('bad', 'add_enquiry_note', {})], 'schema_enforcement_failed'), () => msg([text('Hello!')], 'end_turn')];
+    const res = await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'hi' });
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('Hello!');
+    expect(await prisma.assistantAction.count({ where: { chatId } })).toBe(0);
+  });
+
+  it('reports when no Claude key is configured', async () => {
+    S.__setAssistantTransport(null);
+    const prev = process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    const st = await request(app).get('/api/assistant/status').set(auth(T.C1));
+    expect(st.body.available).toBe(false);
+    expect(st.body.reason).toMatch(/Claude API key/);
+    if (prev) process.env.ANTHROPIC_API_KEY = prev;
+  });
+});
