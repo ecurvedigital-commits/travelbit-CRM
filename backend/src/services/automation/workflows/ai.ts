@@ -175,7 +175,7 @@ registerAction('AI_SCORE', async (_p, ctx) => {
 });
 
 /** Inbox copilot: up to 3 drafts for the consultant to edit and send themselves. */
-export async function replySuggestions(target: { conversationId?: string; customerId?: string }, user: { name: string }) {
+export async function replySuggestions(target: { conversationId?: string; customerId?: string }, user: { name: string }, extra: Record<string, unknown> = {}) {
   const a = await getSetting('automation');
   if (!a.ai.copilotEnabled) return { ok: false as const, reason: 'The reply copilot is switched off (Settings → Automations → AI)' };
   const where: Prisma.MessageWhereInput = target.conversationId ? { conversationId: target.conversationId } : { conversation: { customerId: target.customerId, channel: { not: 'NOTE' } } };
@@ -196,6 +196,7 @@ export async function replySuggestions(target: { conversationId?: string; custom
     enquiry: e ? { status: e.status, packageInterest: e.packageInterest ?? e.package?.name, travelDateText: e.travelDateText, pax: e.paxCount, departureCity: e.departureCity, budget: e.budget ? num(e.budget) : null } : null,
     latestQuotation: q ? { title: q.title, total: num(q.grandTotal), status: q.status, validUntil: q.validUntil?.toISOString().slice(0, 10) } : null,
     company: (await getSetting('company')).name,
+    ...extra,
   };
   const res = await suggestInboxReplies({ history: messages.reverse().map((m) => ({ from: m.direction === 'INBOUND' ? 'customer' : 'agent', text: m.body })), context, language: a.ai.defaultLanguage, agentName: user.name.split(' ')[0] });
   return res.ok ? { ok: true as const, channel: lastIn.channel, ...res.data, model: res.model } : { ok: false as const, reason: res.reason };

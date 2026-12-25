@@ -37,13 +37,13 @@ function every(name: string, ms: number, fn: () => Promise<void>) {
 export async function followUpReminders() {
   const soon = new Date(Date.now() + 15 * 60_000);
   const due = await prisma.followUp.findMany({
-    where: { status: 'PENDING', reminderSentAt: null, dueAt: { lte: soon } },
-    include: { assignedTo: true, enquiry: { select: { id: true, code: true, customer: { select: { name: true, phone: true } } } } },
+    where: { status: 'PENDING', reminderSentAt: null, dueAt: { lte: soon }, OR: [{ autoSend: false }, { sendError: { not: null } }] }, // self-sending ones need staff only when they failed
+    include: { assignedTo: true, customer: { select: { name: true } }, enquiry: { select: { id: true, code: true, customer: { select: { name: true, phone: true } } } } },
     take: 100,
   });
   for (const f of due) {
-    const who = f.enquiry?.customer?.name ?? 'customer';
-    await notify(f.assignedToId, { type: 'FOLLOW_UP_DUE', title: `${f.type} follow-up due: ${who}`, body: f.notes ?? f.enquiry?.code, link: f.enquiryId ? `/enquiries/${f.enquiryId}` : '/follow-ups' });
+    const who = f.enquiry?.customer?.name ?? f.customer?.name ?? 'customer';
+    await notify(f.assignedToId, { type: 'FOLLOW_UP_DUE', title: `${f.type} follow-up due: ${who}`, body: f.sendError ? `Automatic message not sent: ${f.sendError}` : (f.notes ?? f.enquiry?.code), link: f.enquiryId ? `/enquiries/${f.enquiryId}` : '/follow-ups' });
     const to = normalizePhone(f.assignedTo.whatsapp || f.assignedTo.phone || '');
     if (to) await sendWhatsAppText(to, `Reminder: ${f.type.toLowerCase()} ${who} ${f.enquiry?.customer?.phone ?? ''} (${f.enquiry?.code ?? ''}) at ${f.dueAt.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}`);
     await prisma.followUp.update({ where: { id: f.id }, data: { reminderSentAt: new Date() } });

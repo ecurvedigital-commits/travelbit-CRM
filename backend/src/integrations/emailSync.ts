@@ -8,8 +8,10 @@
  */
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
+import { storableHtml } from '../lib/emailHtml';
 import { getCredentials } from './registry';
 import { deriveImapHost } from './email';
 import { getConversation } from '../services/messaging.service';
@@ -28,6 +30,7 @@ interface SmtpConfig {
 type Account = 'smtp' | 'gmail';
 const FIRST_RUN = 30;
 const PER_RUN = 100;
+const HTML_BACKFILL = 25;
 
 const AUTOMATED_SENDER =
   /^(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|security|digest|newsletter|news|updates?|info-noreply|marketing|promotions?|offers?|billing|invoice|statements?|support-noreply|accounts?-noreply)([+._-].*)?@/i;
@@ -132,6 +135,7 @@ export async function syncImapEmails(account: Account): Promise<EmailSyncResult>
     try {
       const box = client.mailbox && typeof client.mailbox === 'object' ? client.mailbox : null;
       if (!box || !box.exists) return res;
+      await backfillHtml(client, account).catch((err) => logger.warn({ err, account }, 'email formatting backfill failed'));
       const uidValidity = String(box.uidValidity);
       const cursor = await readCursor(account);
 
@@ -173,6 +177,24 @@ export async function syncImapEmails(account: Account): Promise<EmailSyncResult>
   return res;
 }
 
+/** Emails imported before formatting was kept: fetch them once more, a few per run, newest first. */
+async function backfillHtml(client: ImapFlow, account: Account) {
+  const rows = await prisma.message.findMany({
+    where: { channel: 'EMAIL', direction: 'INBOUND', html: null, externalId: { startsWith: '<' }, meta: { path: ['account'], equals: account } },
+    orderBy: { createdAt: 'desc' },
+    take: HTML_BACKFILL,
+    select: { id: true, externalId: true, meta: true },
+  });
+  for (const row of rows) {
+    const uids = await client.search({ header: { 'message-id': row.externalId! } }, { uid: true });
+    const msg = Array.isArray(uids) && uids.length ? await client.fetchOne(String(uids[0]), { source: true }, { uid: true }) : null;
+    const html = msg && msg.source ? storableHtml((await simpleParser(msg.source)).html) : '';
+    // an empty row marks the mail as looked at (plain text, or no longer in the mailbox)
+    await prisma.messageHtml.create({ data: { messageId: row.id, html } });
+    if (html) await prisma.message.update({ where: { id: row.id }, data: { meta: { ...((row.meta as Prisma.JsonObject) ?? {}), html: true } } });
+  }
+}
+
 async function importMessage(account: Account, uid: number, source: Buffer | undefined, internal: Set<string>): Promise<'skipped' | 'message' | 'lead'> {
   if (!source) return 'skipped';
   const mail = await simpleParser(source);
@@ -186,6 +208,7 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
   const fromName = mail.from?.value?.[0]?.name?.trim() || undefined;
   const subject = mail.subject?.trim() || '(No subject)';
   const text = bodyText(mail);
+  const html = storableHtml(mail.html);
   const createdAt = mail.date && !Number.isNaN(mail.date.getTime()) && mail.date <= new Date() ? mail.date : new Date();
 
   const res = await handleInboundEmail(fromAddr, fromName, subject, text);
@@ -201,7 +224,8 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
       status: 'RECEIVED',
       externalId: extId,
       createdAt,
-      meta: { subject, from: fromAddr, account, synced: true, attachments: mail.attachments.map((a) => a.filename ?? 'attachment') },
+      meta: { subject, from: fromAddr, account, synced: true, ...(html ? { html: true } : {}), attachments: mail.attachments.filter((a) => !a.related).map((a) => a.filename ?? 'attachment') },
+      html: { create: { html } },
     },
   });
   if (createdAt > conv.lastMessageAt) {

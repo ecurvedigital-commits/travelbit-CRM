@@ -55,6 +55,15 @@ export const SYSTEM_RULES: SystemRule[] = [
     priority: 20,
   },
   {
+    key: 'sales.callback',
+    name: 'Customer says "message me after 2-3 days" → sent automatically',
+    description: 'Claude (else Gemini, else simple rules) reads each customer message. If the customer asks to be contacted later, a follow-up is created for that time and the CRM sends the message by itself; a new time moves it. A request for a phone call becomes a call task.',
+    trigger: 'MESSAGE_RECEIVED',
+    conditions: { hasText: true },
+    actions: [{ type: 'WORKFLOW', name: 'readCallback' }],
+    priority: 5,
+  },
+  {
     key: 'sales.auto_reply',
     name: 'Auto-reply to every customer message',
     description: 'About a minute after a customer writes (WhatsApp, email, Instagram, Messenger), replies on the same channel with an AI answer – no approval. Skipped when a consultant or the welcome message already replied, or a newer message is waiting. Without AI, a short acknowledgement is sent.',

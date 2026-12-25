@@ -87,6 +87,21 @@ describe('Gemini client', () => {
     if (!r.ok) expect(r.reason).not.toContain('AIza-test-key');
   });
 
+  it('moves to another model when Google has retired the one in use, and remembers it', async () => {
+    const gone = (m: string, use: string) => reply(404, { error: { code: 404, message: `This model models/${m} is no longer available to new users. Please update your code to use models/${use} for the latest features.` } });
+    queue(gone('gemini-3.5-flash-lite', 'gemini-9-flash-lite'), gem({ ok: 1 }), gem({ ok: 1 }));
+    const schema = z.object({ ok: z.number() });
+    expect(await geminiJson(schema, 'x')).toMatchObject({ ok: true, model: 'gemini-9-flash-lite' });
+    expect(await geminiJson(schema, 'x')).toMatchObject({ ok: true });
+    expect(calls.map((c) => c.url.match(/models\/([^:]+)/)?.[1])).toEqual(['gemini-3.5-flash-lite', 'gemini-9-flash-lite', 'gemini-9-flash-lite']);
+  });
+
+  it('shows a readable reason, not raw JSON, when no model works', async () => {
+    __setGeminiTransport(async () => reply(404, { error: { message: 'not found' } }));
+    const r = await geminiJson(z.object({ ok: z.number() }), 'x');
+    expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/^No Gemini model is available/) });
+  });
+
   it('attachment parsing returns only the last 4 characters of an ID', async () => {
     queue(gem({ docType: 'ID_PROOF', summary: 'Aadhaar card', idProof: { idType: 'Aadhaar', name: 'Ramesh', age: 62, last4: '9012' } }));
     const r = await parseAttachmentOrVoice({ mimeType: 'image/jpeg', data: Buffer.from('fake') });

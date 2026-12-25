@@ -1,6 +1,4 @@
 import { Router } from 'express';
-import path from 'path';
-import fs from 'fs/promises';
 import crypto from 'crypto';
 import { z } from 'zod';
 import type { Channel, EnquirySource, Prisma } from '@prisma/client';
@@ -14,6 +12,7 @@ import { officialEmailAccount } from '../integrations/email';
 import { markFirstResponse, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppToCustomer, logCallOrNote, type ChatAttachment } from '../services/messaging.service';
 import { fetchWhatsAppMedia } from '../integrations/whatsapp';
 import { env } from '../config/env';
+import { storeChatFile } from '../services/chatFiles';
 import { normalizePhone } from '../lib/phone';
 import { nextEnquiryCode } from '../lib/codes';
 import { getCredentials } from '../integrations/registry';
@@ -278,6 +277,15 @@ r.post(
   }),
 );
 /** AI reads a customer's file (payment screenshot, ID proof, voice note). Suggestions need approval. */
+/** Formatted body of an incoming email (shown in a sandboxed frame). */
+r.get(
+  '/messages/:id/html',
+  ah(async (req, res) => {
+    const m = await prisma.message.findFirst({ where: { id: req.params.id, conversation: { customer: customerScope(req) } }, select: { html: { select: { html: true } } } });
+    if (!m) throw notFound('Message');
+    res.json({ html: m.html?.html ?? '' });
+  }),
+);
 r.post(
   '/messages/:id/ai-parse',
   ah(async (req, res) => {
@@ -321,19 +329,9 @@ r.post(
 
     let attachment: ChatAttachment | undefined;
     if (file) {
-      const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12);
-      const savedName = `${crypto.randomUUID()}${ext}`;
-      const dir = path.resolve(env.UPLOAD_DIR, 'chat-media');
-      await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(path.join(dir, savedName), file.buffer);
+      const saved = await storeChatFile(file);
       const base = (env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
-      attachment = {
-        buffer: file.buffer,
-        filename: file.originalname || savedName,
-        mimeType: file.mimetype || 'application/octet-stream',
-        localUrl: `/api/public/chat-media/${savedName}`,
-        publicUrl: `${base}/api/public/chat-media/${savedName}`,
-      };
+      attachment = { buffer: file.buffer, filename: saved.name, mimeType: saved.mimeType, localUrl: saved.url, publicUrl: `${base}${saved.url}` };
     }
 
     if (channel === 'CALL' || channel === 'NOTE') {

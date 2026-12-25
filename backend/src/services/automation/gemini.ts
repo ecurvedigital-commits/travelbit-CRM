@@ -25,6 +25,14 @@ export function __setGeminiTransport(t: Transport | null) {
 }
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+/** Google retires models. When one is gone (404) the next one that works is remembered here until restart. */
+const replacedBy = new Map<string, string>();
+/** Other models to try after a 404: the ones Google's own message names, then ours, then its "latest" alias. */
+function nextModel(errorBody: string, tried: Set<string>): string | undefined {
+  const named = [...errorBody.matchAll(/models\/(gemini-[\w.-]*flash[\w.-]*)/g)].map((m) => m[1].replace(/[.-]+$/, ''));
+  return [...named, DEFAULT_GEMINI_MODEL, 'gemini-flash-latest'].find((m) => !tried.has(m));
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function geminiConfig(): Promise<{ key: string; model: string } | AiFailure> {
@@ -33,7 +41,9 @@ export async function geminiConfig(): Promise<{ key: string; model: string } | A
   if (!key) return { ok: false, code: 'NOT_CONFIGURED', reason: 'No Gemini API key saved (Settings → Integrations → Automation)' };
   if (creds!.status !== 'CONNECTED') return { ok: false, code: 'NOT_CONFIGURED', reason: 'Gemini key saved but not verified – click Verify in Settings → Integrations → Automation' };
   const ai = (await getSetting('automation')).ai;
-  return { key, model: ai.model || 'gemini-2.5-flash' };
+  // settings saved earlier still name the 1.x / 2.x models, which new keys can no longer use
+  const model = !ai.model || /^gemini-[12]\./.test(ai.model) ? DEFAULT_GEMINI_MODEL : ai.model;
+  return { key, model: replacedBy.get(model) ?? model };
 }
 
 export interface InlinePart {
@@ -51,11 +61,12 @@ export async function geminiJson<T>(schema: ZodType<T, z.ZodTypeDef, unknown>, p
     contents: [{ role: 'user', parts }],
     generationConfig: { responseMimeType: 'application/json', temperature: opts.temperature ?? 0.1 },
   });
-  const url = `${API}/${encodeURIComponent(cfg.model)}:generateContent`;
+  let model = cfg.model;
+  const tried = new Set([model]);
   let lastFail: AiFailure = { ok: false, code: 'ERROR', reason: 'Gemini call failed' };
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await transport(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key }, body, signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000) });
+      const res = await transport(`${API}/${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key }, body, signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000) });
       if (res.status === 429 || res.status >= 500) {
         lastFail = { ok: false, code: 'HTTP', reason: res.status === 429 ? 'Gemini rate limit reached – try again shortly' : `Gemini is unavailable (HTTP ${res.status})` };
         const ra = Number(res.headers?.get('retry-after'));
@@ -63,9 +74,26 @@ export async function geminiJson<T>(schema: ZodType<T, z.ZodTypeDef, unknown>, p
         continue;
       }
       if (!res.ok) {
-        const detail = (await res.text().catch(() => '')).slice(0, 200).replace(cfg.key, '••••');
+        const raw = (await res.text().catch(() => '')).split(cfg.key).join('••••');
+        const next = res.status === 404 && tried.size < 5 ? nextModel(raw, tried) : undefined;
+        if (next) {
+          logger.warn({ from: model, to: next }, 'gemini model not available, trying another');
+          tried.add(next);
+          model = next;
+          attempt--; // switching the model is not a retry
+          continue;
+        }
+        if (res.status === 404) return { ok: false, code: 'HTTP', reason: 'No Gemini model is available for this API key – check the key in Settings → Integrations → Automation' };
+        let detail = raw;
+        try {
+          detail = (JSON.parse(raw) as { error?: { message?: string } }).error?.message ?? raw;
+        } catch {
+          /* not JSON: show it as it is */
+        }
+        detail = detail.slice(0, 200);
         return { ok: false, code: 'HTTP', reason: `Gemini refused the request (HTTP ${res.status})${detail ? `: ${detail}` : ''}` };
       }
+      if (model !== cfg.model) replacedBy.set(cfg.model, model);
       const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[]; promptFeedback?: { blockReason?: string } };
       if (data.promptFeedback?.blockReason) return { ok: false, code: 'BLOCKED', reason: `Gemini blocked the request (${data.promptFeedback.blockReason})` };
       const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
@@ -78,7 +106,7 @@ export async function geminiJson<T>(schema: ZodType<T, z.ZodTypeDef, unknown>, p
       }
       const parsed = schema.safeParse(json);
       if (!parsed.success) return { ok: false, code: 'INVALID_RESPONSE', reason: `Gemini answer did not match the expected shape (${parsed.error.issues[0]?.path.join('.') || 'root'})` };
-      return { ok: true, data: parsed.data, model: cfg.model };
+      return { ok: true, data: parsed.data, model };
     } catch (e) {
       const name = (e as Error).name;
       lastFail = name === 'TimeoutError' || name === 'AbortError' ? { ok: false, code: 'TIMEOUT', reason: 'Gemini did not answer within 15 seconds' } : { ok: false, code: 'ERROR', reason: 'Could not reach Gemini' };
@@ -221,6 +249,7 @@ export function suggestInboxReplies(input: { history: { from: 'customer' | 'agen
     input.language === 'hinglish' ? 'Write in friendly Hinglish (Hindi in Latin script mixed with English), as Indian travel agents do on WhatsApp.' : 'Write in clear, friendly Indian English.',
     'Give up to 3 alternative replies (tone: friendly / detailed / closing). Keep each under 80 words. Do not promise prices, availability or discounts that are not in the context. Ask for missing details (dates, number of travellers, departure city) when needed.',
     'Never say or hint that the office is closed, the team is offline or unavailable, or that someone will reply in office hours. Answer the customer directly.',
+    'If the context has promisedFollowUp, the customer asked to be contacted later: confirm warmly that we will do so at exactly that time, and do not press for details.',
     'Return JSON {"replies":[{"tone":"","text":""}],"intent":"short","missingInfo":["..."]}.',
     '',
     `Context: ${JSON.stringify(input.context).slice(0, 2500)}`,

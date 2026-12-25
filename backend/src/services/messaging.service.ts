@@ -145,7 +145,7 @@ export async function sendEmailToCustomer(
     ? [...(opts.attachments ?? []), { filename: opts.chatAttachment.filename, content: opts.chatAttachment.buffer }]
     : opts.attachments;
   const body = text || (opts.chatAttachment ? `[file: ${opts.chatAttachment.filename}]` : '');
-  const result = await sendEmail({ to: customer.email, subject, text: body, attachments: mailAtts, official: true, inReplyTo: answered?.externalId ?? undefined, automated: opts.meta?.automation === true });
+  const result = await sendEmail({ to: customer.email, subject, text: body, attachments: mailAtts, inReplyTo: answered?.externalId ?? undefined, automated: opts.meta?.automation === true });
   const fileMeta = opts.chatAttachment
     ? { attachments: [{ type: socialMediaKind(opts.chatAttachment.mimeType), url: opts.chatAttachment.localUrl, name: opts.chatAttachment.filename, mimeType: opts.chatAttachment.mimeType }] }
     : opts.attachments

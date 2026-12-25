@@ -1,7 +1,8 @@
 import clsx from 'clsx';
-import { ExternalLink, FileText, Mail, MessageCircle, Phone, Sparkles, StickyNote } from 'lucide-react';
+import { ExternalLink, FileText, MessageCircle, Phone, Sparkles, StickyNote } from 'lucide-react';
 import { StatusPill } from './StatusChip';
 import { dateTime } from '../utils/format';
+import { EmailCard } from './EmailCard';
 
 const LABEL: Record<string, string> = { WHATSAPP: 'WhatsApp', EMAIL: 'Email', MESSENGER: 'Messenger', INSTAGRAM: 'Instagram', CALL: 'Call log', SMS: 'SMS', NOTE: 'Internal note' };
 const ACCOUNT_LABEL: Record<string, string> = { whatsapp: 'no. 1', whatsapp2: 'no. 2', smtp: 'account 1', gmail: 'account 2' };
@@ -76,7 +77,7 @@ export function isUnsent(m: { direction?: string; status?: string; createdAt?: s
   return m.status === 'QUEUED' && !!m.createdAt && Date.now() - new Date(m.createdAt).getTime() > 15 * 60_000;
 }
 
-export function Bubble({ m, onDelete, onAiParse, aiBusy }: { m: any; onDelete?: (id: string) => void; onAiParse?: (id: string) => void; aiBusy?: boolean }) {
+export function Bubble({ m, onDelete, onAiParse, aiBusy, contact, latestEmail }: { m: any; onDelete?: (id: string) => void; onAiParse?: (id: string) => void; aiBusy?: boolean; contact?: { name?: string | null; email?: string | null }; latestEmail?: boolean }) {
   const rawAtts: AttachmentItem[] = Array.isArray(m.meta?.attachments)
     ? m.meta.attachments.filter((a: any) => a && typeof a === 'object' && typeof a.url === 'string')
     : [];
@@ -106,6 +107,46 @@ export function Bubble({ m, onDelete, onAiParse, aiBusy }: { m: any; onDelete?: 
   }
   const out = m.direction === 'OUTBOUND';
   const isCall = m.channel === 'CALL';
+  const extras = (
+    <>
+      {rawAtts.map((a, i) => (
+        <AttachmentPreview key={i} att={a} />
+      ))}
+      {m.direction === 'INBOUND' && m.meta?.aiParse && (
+        <div className="mt-1.5 flex items-start gap-1 rounded-lg bg-saffron-50 px-2 py-1 text-[11px] text-saffron-700">
+          <Sparkles className="mt-0.5 h-3 w-3 shrink-0" />
+          <span>
+            AI: {String(m.meta.aiParse.docType ?? '').replace(/_/g, ' ').toLowerCase()} – {m.meta.aiParse.summary}
+            {m.meta.aiParse.approvalId && ' · waiting for approval'}
+          </span>
+        </div>
+      )}
+      {onAiParse && m.direction === 'INBOUND' && rawAtts.some((a) => inferKind(a) !== 'video') && !m.meta?.aiParse && (
+        <button type="button" disabled={aiBusy} onClick={() => onAiParse(m.id)} className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-saffron-50 px-2 py-0.5 text-[11px] font-semibold text-saffron-700 hover:bg-saffron-100 disabled:opacity-50">
+          <Sparkles className="h-3 w-3" /> {aiBusy ? 'Reading…' : 'Read with AI'}
+        </button>
+      )}
+    </>
+  );
+  const unsentRow = isUnsent(m) && (
+    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-amber-800">
+      <span>
+        {m.status === 'FAILED' ? 'Delivery failed' : m.status === 'QUEUED' ? 'Stuck – not sent' : 'Not delivered automatically'}
+        {m.error ? ` – ${m.error}` : ''}.
+      </span>
+      {m.fallbackUrl && (
+        <a href={m.fallbackUrl} target="_blank" rel="noreferrer" className="font-semibold underline">
+          Send manually
+        </a>
+      )}
+      {onDelete && (
+        <button type="button" onClick={() => confirm('Delete this unsent message?') && onDelete(m.id)} className="font-semibold text-red-700 underline hover:text-red-900">
+          Delete
+        </button>
+      )}
+    </div>
+  );
+  if (m.channel === 'EMAIL') return <EmailCard m={m} contact={contact} startOpen={latestEmail || isUnsent(m)} extras={extras} footer={unsentRow} />;
   return (
     <div className={clsx('flex', out ? 'justify-end' : 'justify-start')}>
       <div
@@ -119,51 +160,18 @@ export function Bubble({ m, onDelete, onAiParse, aiBusy }: { m: any; onDelete?: 
         )}
       >
         <div className="mb-0.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider opacity-60">
-          {m.channel === 'WHATSAPP' || m.channel === 'MESSENGER' || m.channel === 'INSTAGRAM' ? <MessageCircle className="h-3 w-3" /> : m.channel === 'EMAIL' ? <Mail className="h-3 w-3" /> : <Phone className="h-3 w-3" />}
+          {m.channel === 'WHATSAPP' || m.channel === 'MESSENGER' || m.channel === 'INSTAGRAM' ? <MessageCircle className="h-3 w-3" /> : <Phone className="h-3 w-3" />}
           {LABEL[m.channel] ?? m.channel} {m.meta?.account && ACCOUNT_LABEL[m.meta.account] && `· ${ACCOUNT_LABEL[m.meta.account]}`} {m.templateName && `· ${m.templateName}`}
         </div>
         {m.subject && <div className="font-semibold">{m.subject}</div>}
         {m.body && <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</div>}
-        {rawAtts.map((a, i) => (
-          <AttachmentPreview key={i} att={a} />
-        ))}
-        {m.direction === 'INBOUND' && m.meta?.aiParse && (
-          <div className="mt-1.5 flex items-start gap-1 rounded-lg bg-saffron-50 px-2 py-1 text-[11px] text-saffron-700">
-            <Sparkles className="mt-0.5 h-3 w-3 shrink-0" />
-            <span>
-              AI: {String(m.meta.aiParse.docType ?? '').replace(/_/g, ' ').toLowerCase()} – {m.meta.aiParse.summary}
-              {m.meta.aiParse.approvalId && ' · waiting for approval'}
-            </span>
-          </div>
-        )}
-        {onAiParse && m.direction === 'INBOUND' && rawAtts.some((a) => inferKind(a) !== 'video') && !m.meta?.aiParse && (
-          <button type="button" disabled={aiBusy} onClick={() => onAiParse(m.id)} className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-saffron-50 px-2 py-0.5 text-[11px] font-semibold text-saffron-700 hover:bg-saffron-100 disabled:opacity-50">
-            <Sparkles className="h-3 w-3" /> {aiBusy ? 'Reading…' : 'Read with AI'}
-          </button>
-        )}
+        {extras}
         <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] opacity-70">
           {m.sentBy?.name && <span>{m.sentBy.name} ·</span>}
           {dateTime(m.createdAt)}
           {out && !isCall && <StatusPill status={m.status} />}
         </div>
-        {isUnsent(m) && (
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-amber-800">
-            <span>
-              {m.status === 'FAILED' ? 'Delivery failed' : m.status === 'QUEUED' ? 'Stuck – not sent' : 'Not delivered automatically'}
-              {m.error ? ` – ${m.error}` : ''}.
-            </span>
-            {m.fallbackUrl && (
-              <a href={m.fallbackUrl} target="_blank" rel="noreferrer" className="font-semibold underline">
-                Send manually
-              </a>
-            )}
-            {onDelete && (
-              <button type="button" onClick={() => confirm('Delete this unsent message?') && onDelete(m.id)} className="font-semibold text-red-700 underline hover:text-red-900">
-                Delete
-              </button>
-            )}
-          </div>
-        )}
+        {unsentRow}
       </div>
     </div>
   );

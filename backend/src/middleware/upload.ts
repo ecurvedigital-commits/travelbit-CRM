@@ -15,11 +15,14 @@ export const upload = multer({
 });
 
 /** Chat attachments: any document, image, video or audio up to 25 MB. */
-export const chatUpload = multer({
+const chatFiles = (files: number) => multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 25 * 1024 * 1024, files },
   fileFilter: (_req, file, cb) => {
     if (BLOCKED_EXT.test(file.originalname)) cb(badRequest('Executable files are not allowed'));
     else cb(null, true);
   },
 });
+export const chatUpload = chatFiles(1);
+/** Files sent with a follow-up. */
+export const followUpUpload = chatFiles(5);

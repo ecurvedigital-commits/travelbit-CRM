@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, Clock, MessageCircle, Phone, Plus, X } from 'lucide-react';
+import { CheckCircle2, Clock, MessageCircle, Paperclip, Phone, Plus, Send, X } from 'lucide-react';
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, salesUsers } from '../hooks/useLookups';
 import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select, Tabs, Textarea, useToast } from '../components/ui';
 import { EnquiryStatus } from '../components/StatusChip';
+import { EditFollowUpMessage, EMPTY_DRAFT, FollowUpFiles, FollowUpMessageFields, canAutoSend, draftIncomplete, followUpForm } from '../components/FollowUpMessage';
 import { dateTime, humanize, localDateTimeInput, telLink, waLink } from '../utils/format';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -20,12 +21,22 @@ export default function FollowUps() {
   const [owner, setOwner] = useState('');
   const [done, setDone] = useState<any>(null);
   const [resched, setResched] = useState<any>(null);
+  const [editing, setEditing] = useState<any>(null);
   const [addOpen, setAddOpen] = useState(false);
   const toast = useToast();
   const qc = useQueryClient();
   const query = qs({ tab, assignedToId: owner });
   const { data, isLoading, error } = useQuery<any>({ queryKey: ['follow-ups', query], queryFn: () => api.get(`/follow-ups${query}`) });
   const cancel = useMutation({ mutationFn: (id: string) => api.post(`/follow-ups/${id}/cancel`), onSuccess: () => qc.invalidateQueries({ queryKey: ['follow-ups'] }), onError: toast.error });
+  const sendNow = useMutation({
+    mutationFn: (id: string) => api.post<{ sent: boolean; summary: string }>(`/follow-ups/${id}/send`),
+    onSuccess: (r) => {
+      if (r.sent) toast.success(r.summary);
+      else toast.info(r.summary);
+      qc.invalidateQueries({ queryKey: ['follow-ups'] });
+    },
+    onError: toast.error,
+  });
   return (
     <div>
       <PageHeader
@@ -94,6 +105,10 @@ export default function FollowUps() {
                       </Link>
                     )}
                     {f.notes && <div className="mt-1 text-sm text-ink-muted">{f.notes}</div>}
+                    {f.message && <div className="mt-1.5 whitespace-pre-wrap break-words rounded-lg bg-mint-soft px-2.5 py-1.5 text-sm text-ink">{f.message}</div>}
+                    <FollowUpFiles files={f.attachments} />
+                    {f.status === 'PENDING' && f.autoSend && !f.sendError && <div className="mt-1 text-xs font-semibold text-success">Will be sent automatically</div>}
+                    {f.status === 'PENDING' && f.sendError && <div className="mt-1 text-xs font-semibold text-danger">Not sent: {f.sendError}</div>}
                     {f.outcome && <div className="mt-1 text-sm text-success">✓ {f.outcome}</div>}
                     <div className="mt-1 text-[11px] text-ink-faint">{f.assignedTo?.name}</div>
                   </div>
@@ -107,12 +122,20 @@ export default function FollowUps() {
                       </a>
                     )}
                     {cust?.phone && (
-                      <a href={waLink(cust.whatsapp || cust.phone)} target="_blank" rel="noreferrer" className="btn-wa btn-sm">
+                      <a href={waLink(cust.whatsapp || cust.phone, f.message || undefined)} target="_blank" rel="noreferrer" className="btn-wa btn-sm">
                         <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
                       </a>
                     )}
                     <button className="btn-forest btn-sm" onClick={() => setDone(f)}>
                       <CheckCircle2 className="h-3.5 w-3.5" /> Done
+                    </button>
+                    {can('inbox.use') && canAutoSend(f.type) && (f.message || !!f.attachments?.length) && (
+                      <button className="btn-outline btn-sm" disabled={sendNow.isPending} onClick={() => confirm(`Send this message to ${cust?.name ?? 'the customer'} now?`) && sendNow.mutate(f.id)}>
+                        <Send className="h-3.5 w-3.5" /> Send now
+                      </button>
+                    )}
+                    <button className="btn-outline btn-sm" onClick={() => setEditing(f)}>
+                      <Paperclip className="h-3.5 w-3.5" /> {canAutoSend(f.type) ? 'Message & files' : 'Files'}
                     </button>
                     <button className="btn-outline btn-sm" onClick={() => setResched(f)}>
                       Reschedule
@@ -129,6 +152,7 @@ export default function FollowUps() {
       )}
       {done && <Complete f={done} onClose={() => setDone(null)} />}
       {resched && <Reschedule f={resched} onClose={() => setResched(null)} />}
+      {editing && <EditFollowUpMessage f={editing} onClose={() => setEditing(null)} />}
       <AddFollowUpModal open={addOpen} onClose={() => setAddOpen(false)} />
     </div>
   );
@@ -245,6 +269,7 @@ function AddFollowUpModal({ open, onClose }: { open: boolean; onClose: () => voi
   const [type, setType] = useState<'CALL' | 'WHATSAPP' | 'EMAIL' | 'MEETING'>('CALL');
   const [dueAt, setDueAt] = useState(() => localDateTimeInput(new Date(Date.now() + 2 * 3600e3)));
   const [title, setTitle] = useState('');
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [notes, setNotes] = useState('');
 
   const enquiries = useQuery({
@@ -255,13 +280,7 @@ function AddFollowUpModal({ open, onClose }: { open: boolean; onClose: () => voi
 
   const save = useMutation({
     mutationFn: () =>
-      api.post('/follow-ups', {
-        enquiryId,
-        type,
-        dueAt: new Date(dueAt).toISOString(),
-        title: title.trim() || undefined,
-        notes: notes.trim() || undefined,
-      }),
+      api.post('/follow-ups', followUpForm({ enquiryId, type, dueAt: new Date(dueAt).toISOString(), title: title.trim(), notes: notes.trim() }, draft, type)),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['follow-ups'] });
       qc.invalidateQueries({ queryKey: ['enquiries'] });
@@ -270,6 +289,7 @@ function AddFollowUpModal({ open, onClose }: { open: boolean; onClose: () => voi
       setEnquiryId('');
       setTitle('');
       setNotes('');
+      setDraft(EMPTY_DRAFT);
       onClose();
     },
     onError: toast.error,
@@ -285,7 +305,7 @@ function AddFollowUpModal({ open, onClose }: { open: boolean; onClose: () => voi
           <button className="btn-outline" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn-primary" disabled={!enquiryId || !dueAt || save.isPending} onClick={() => save.mutate()}>
+          <button className="btn-primary" disabled={!enquiryId || !dueAt || save.isPending || draftIncomplete(draft, type)} onClick={() => save.mutate()}>
             Schedule follow-up
           </button>
         </>
@@ -324,8 +344,9 @@ function AddFollowUpModal({ open, onClose }: { open: boolean; onClose: () => voi
           <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Confirm hotel preference & budget" />
         </Field>
         <Field label="Notes">
-          <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Context for this follow-up" />
+          <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Context for this follow-up (only the team sees it)" />
         </Field>
+        <FollowUpMessageFields type={type} value={draft} onChange={setDraft} />
       </div>
     </Modal>
   );

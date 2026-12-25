@@ -4,6 +4,10 @@ import { getApp, resetDatabase } from './helpers';
 
 const sent: { host: string; envelope: { from: string; to: string }; raw: string }[] = [];
 let fail = false;
+const mime = (id: string, from: string, subject: string) =>
+  Buffer.from(
+    `Message-ID: ${id}\r\nFrom: Guest <${from}>\r\nTo: info@travelbitholidays.co.in\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<meta http-equiv="refresh" content="0;url=https://evil.example"><script>alert(1)</script><p>Need a <b>Kedarnath</b> package for 4 people</p>\r\n`,
+  );
 vi.mock('nodemailer', () => ({
   default: {
     createTransport: (o: { host: string }) => ({
@@ -26,8 +30,15 @@ vi.mock('imapflow', () => ({
     async getMailboxLock() {
       return { release() {} };
     }
-    async search() {
-      return [];
+    mailbox = { exists: 1, uidValidity: 1n, uidNext: 8 };
+    async search(q: { header?: Record<string, string> }) {
+      return q.header?.['message-id'] === '<old@example.com>' ? [3] : [];
+    }
+    async fetchOne() {
+      return { source: mime('<old@example.com>', 'old@example.com', 'Old mail') };
+    }
+    async *fetch() {
+      yield { uid: 7, source: mime('<new@example.com>', 'new@example.com', 'Kedarnath package enquiry') };
     }
     async append(path: string, raw: Buffer) {
       appended.push({ path, raw: raw.toString() });
@@ -76,6 +87,40 @@ describe('official email', () => {
     expect(sent[0].raw).toMatch(/Auto-Submitted: auto-replied/);
     await vi.waitFor(() => expect(appended).toHaveLength(1));
     expect(appended[0]).toEqual({ path: 'INBOX.Sent', raw: sent[0].raw });
+  });
+
+  it('is formatted like a mail written in Gmail, with text escaped and links clickable', async () => {
+    const { textToGmailHtml } = await import('../../src/lib/emailHtml');
+    expect(textToGmailHtml('Hi <b>\n\nSee https://travelbitholidays.co/a?x=1&y=2.')).toBe(
+      '<div dir="ltr" style="font-family:Arial,Helvetica,sans-serif;font-size:small;color:#222222"><div>Hi &lt;b&gt;</div><div><br></div><div>See <a href="https://travelbitholidays.co/a?x=1&amp;y=2" target="_blank">https://travelbitholidays.co/a?x=1&amp;y=2</a>.</div></div>',
+    );
+    const { sendEmail } = await import('../../src/integrations/email');
+    await sendEmail({ to: 'a@example.com', subject: 'x', text: 'Namaste' });
+    expect(sent[0].raw).toMatch(/multipart\/alternative/);
+    expect(sent[0].raw).toMatch(/text\/plain/);
+    expect(sent[0].raw).toMatch(/<div>Namaste<\/div>/);
+  });
+
+  it('received mail keeps its formatting without scripts, also for mails imported earlier', async () => {
+    const { syncImapEmails } = await import('../../src/integrations/emailSync');
+    const c = await prisma.customer.create({ data: { name: 'Old', email: 'old@example.com' } });
+    const conv = await M.getConversation(c.id, 'EMAIL', c.email, 'gmail');
+    const old = await prisma.message.create({ data: { conversationId: conv.id, direction: 'INBOUND', channel: 'EMAIL', body: 'Old mail', status: 'RECEIVED', externalId: '<old@example.com>', meta: { account: 'gmail', subject: 'Old mail' } } });
+    expect(await syncImapEmails('gmail')).toMatchObject({ imported: 1 });
+    for (const externalId of ['<new@example.com>', '<old@example.com>']) {
+      const m = await prisma.message.findUniqueOrThrow({ where: { externalId }, include: { html: true } });
+      expect(m.meta).toMatchObject({ html: true, account: 'gmail' });
+      expect(m.html?.html).toBe('<p>Need a <b>Kedarnath</b> package for 4 people</p>');
+    }
+    const app = await getApp();
+    const request = (await import('supertest')).default;
+    expect((await request(app).get(`/api/inbox/messages/${old.id}/html`)).status).toBe(401);
+  });
+
+  it('supplier, digest and report mail also goes from info@', async () => {
+    const { sendEmail } = await import('../../src/integrations/email');
+    expect(await sendEmail({ to: 'hotel@example.com', subject: 'Booking request', text: 'x' })).toMatchObject({ sent: true, account: 'gmail' });
+    expect(sent[0].envelope.from).toBe('info@travelbitholidays.co.in');
   });
 
   it('is never sent from the other account when info@ fails or is disconnected', async () => {

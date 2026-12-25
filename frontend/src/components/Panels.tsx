@@ -5,6 +5,7 @@ import { CalendarClock, FileUp, Lock, Trash2, Download } from 'lucide-react';
 import { api, openFile } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Empty, Field, Input, Modal, Select, Textarea, useToast } from './ui';
+import { EMPTY_DRAFT, FollowUpMessageFields, draftIncomplete, followUpForm } from './FollowUpMessage';
 import { ago, dateTime, localDateTimeInput } from '../utils/format';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -122,13 +123,15 @@ export function ScheduleFollowUp({ open, onClose, enquiryId, bookingId, invalida
   const [type, setType] = useState('CALL');
   const [dueAt, setDueAt] = useState(() => localDateTimeInput(new Date(Date.now() + 2 * 3600_000)));
   const [notes, setNotes] = useState('');
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
   const m = useMutation({
-    mutationFn: () => api.post('/follow-ups', { enquiryId, bookingId, type, dueAt: new Date(dueAt).toISOString(), notes: notes || undefined }),
+    mutationFn: () => api.post('/follow-ups', followUpForm({ enquiryId, bookingId, type, dueAt: new Date(dueAt).toISOString(), notes }, draft, type)),
     onSuccess: () => {
       toast.success('Follow-up scheduled');
       qc.invalidateQueries({ queryKey: invalidate });
       qc.invalidateQueries({ queryKey: ['follow-ups'] });
       setNotes('');
+      setDraft(EMPTY_DRAFT);
       onClose();
     },
     onError: toast.error,
@@ -149,7 +152,7 @@ export function ScheduleFollowUp({ open, onClose, enquiryId, bookingId, invalida
           <button className="btn-ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn-forest" disabled={m.isPending} onClick={() => m.mutate()}>
+          <button className="btn-forest" disabled={m.isPending || draftIncomplete(draft, type)} onClick={() => m.mutate()}>
             Schedule
           </button>
         </>
@@ -178,6 +181,7 @@ export function ScheduleFollowUp({ open, onClose, enquiryId, bookingId, invalida
         <Field label="Notes">
           <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Field>
+        <FollowUpMessageFields type={type} value={draft} onChange={setDraft} />
       </div>
     </Modal>
   );

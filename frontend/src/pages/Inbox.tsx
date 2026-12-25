@@ -8,7 +8,7 @@ import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'r
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, Clock, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Send, Sparkles, StickyNote, Upload, UserRound, X } from 'lucide-react';
+import { ArrowLeft, Clock, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Reply, Send, Sparkles, StickyNote, Upload, UserRound, X } from 'lucide-react';
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Avatar, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Textarea, useToast } from '../components/ui';
@@ -16,6 +16,7 @@ import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } 
 import { SendResult, type SendResultData } from '../components/SendResult';
 import { EnquiryStatus } from '../components/StatusChip';
 import { Bubble, isUnsent } from '../components/Bubble';
+import { emailSubject } from '../components/EmailCard';
 import { ago, renderVars, telLink, unfilledVars, waLink } from '../utils/format';
 import { SOURCES } from '../utils/labels';
 import { CHANNEL_TABS, chatLink, conversationChannelToTab, sourceToTab, tabByKey, type ChannelTab, type ReplyVia, type StatusKey } from '../utils/channels';
@@ -50,15 +51,17 @@ function Workspace({ customerId }: { customerId?: string }) {
   const [q, setQ] = useState('');
   const query = useDeferredValue(q.trim());
   const [unread, setUnread] = useState(false);
-  const [accountFilter, setAccountFilter] = useState('');
+  const [pickedAccount, setAccountFilter] = useState<string | null>(null);
   const [phoneModal, setPhoneModal] = useState(false);
   const [importModal, setImportModal] = useState(false);
 
   useEffect(() => {
-    setAccountFilter('');
+    setAccountFilter(null);
   }, [tab.key]);
 
   const status = useQuery<InboxStatus>({ queryKey: ['inbox', 'status'], queryFn: () => api.get('/inbox/status'), staleTime: 60_000 });
+  // Gmail opens on the official info@ mailbox; "All email accounts" shows the rest
+  const accountFilter = pickedAccount ?? (tab.key === 'gmail' ? (status.data?.emailFrom?.key ?? '') : '');
   const isOn = (k?: StatusKey) => !!k && status.data?.[k]?.status === 'CONNECTED';
   const contacts = useQuery<any>({
     queryKey: ['inbox', 'contacts', tab.key, query, unread, accountFilter],
@@ -563,7 +566,8 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
   const c = data?.customer;
   const [via, setVia] = useState<ReplyVia>(tab.reply);
   const [text, setText] = useState('');
-  const [subject, setSubject] = useState('');
+  const [subjectEdit, setSubject] = useState<string | null>(null);
+  const [composing, setComposing] = useState(false);
   const [result, setResult] = useState<SendResultData | null>(null);
   const [account, setAccount] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -574,6 +578,8 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
     setVia(pickVia(tab.reply, c));
     setResult(null);
     setFile(null);
+    setSubject(null);
+    setComposing(false);
   }, [customerId, tab.reply, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const lineInfo = linesFor(via, status, c);
   const effectiveDefault = preferredAccount && lineInfo.lines.some((l) => l.key === preferredAccount) ? preferredAccount : lineInfo.def;
@@ -584,6 +590,11 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
     end.current?.scrollIntoView({ block: 'end' });
     qc.invalidateQueries({ queryKey: ['inbox', 'unread'] });
   }, [data?.messages?.length, qc]);
+
+  // Like Gmail: a reply keeps the subject of the latest email, with one "Re:"
+  const lastEmail = data?.messages?.filter((m: any) => m.channel === 'EMAIL').at(-1);
+  const lastSubject: string = lastEmail ? emailSubject(lastEmail) : '';
+  const subject = subjectEdit ?? (lastSubject ? `Re: ${lastSubject.replace(/^(\s*re\s*:\s*)+/i, '')}`.slice(0, 200) : '');
 
   const send = useMutation({
     mutationFn: () => {
@@ -609,6 +620,8 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
       setResult(r);
       setText('');
       setFile(null);
+      setSubject(null);
+      setComposing(false);
       if (fileRef.current) fileRef.current.value = '';
       qc.invalidateQueries({ queryKey: ['inbox'] });
       if (r.sent) toast.success(via === 'EMAIL' ? 'Email sent' : via === 'MESSENGER' ? 'Messenger reply sent' : via === 'INSTAGRAM' ? 'Instagram reply sent' : 'WhatsApp message sent');
@@ -672,6 +685,18 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
   const vias = VIA.filter((x) => (x.key === 'MESSENGER' || x.key === 'INSTAGRAM' ? hasDm(c, x.key) : true));
   const sentLabel = via === 'EMAIL' ? 'Email' : via === 'MESSENGER' ? 'Messenger reply' : via === 'INSTAGRAM' ? 'Instagram reply' : 'WhatsApp message';
   const missing = unfilledVars(text);
+  const templatePicker = (className: string) =>
+    !!tpls.length && (
+      <select className={className} aria-label="Insert template" value="" onChange={(e) => setText(renderVars(tpls.find((t) => t.key === e.target.value)?.body ?? '', { customerName: c.name.split(' ')[0], ...(data.vars ?? {}) }))}>
+        <option value="">Insert template…</option>
+        {tpls.map((t) => (
+          <option key={t.key} value={t.key}>
+            {t.name}
+          </option>
+        ))}
+      </select>
+    );
+  const mailOpen = via === 'EMAIL' && composing;
   const submit = () => (text.trim() || file) && !missing.length && !send.isPending && send.mutate();
   const unsentCount = data.messages.filter((m: any) => isUnsent(m)).length;
 
@@ -721,9 +746,9 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
           </button>
         </div>
       )}
-      <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto bg-[#F4F1EA] p-4 dark:bg-navy-900">
+      <div className={clsx('scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto p-4 dark:bg-navy-900', via === 'EMAIL' ? 'bg-white' : 'bg-[#F4F1EA]')}>
         {data.messages.length ? (
-          data.messages.map((m: any) => <Bubble key={m.id} m={m} onDelete={(id) => delMsg.mutate(id)} onAiParse={ai.data?.available && ai.data.features?.attachmentParseEnabled !== false ? (id) => parse.mutate(id) : undefined} aiBusy={parse.isPending && parse.variables === m.id} />)
+          data.messages.map((m: any) => <Bubble key={m.id} m={m} contact={c} latestEmail={m.id === lastEmail?.id} onDelete={(id) => delMsg.mutate(id)} onAiParse={ai.data?.available && ai.data.features?.attachmentParseEnabled !== false ? (id) => parse.mutate(id) : undefined} aiBusy={parse.isPending && parse.variables === m.id} />)
         ) : (
           <Empty title={`No messages with ${c.name.split(' ')[0]} yet`} hint="Start the conversation below. Everything you send or log is saved here for the whole team." />
         )}
@@ -745,7 +770,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
             </div>
             <div className="flex flex-col gap-1">
               {suggestions.replies.map((s, i) => (
-                <button key={i} type="button" className="rounded-lg bg-white px-2.5 py-1.5 text-left text-xs hover:bg-mint-soft" onClick={() => setText(s.text)}>
+                <button key={i} type="button" className="rounded-lg bg-white px-2.5 py-1.5 text-left text-xs hover:bg-mint-soft" onClick={() => (setText(s.text), setComposing(true))}>
                   <span className="mr-1 font-semibold capitalize text-ink-muted">{s.tone}:</span>
                   {s.text}
                 </button>
@@ -792,11 +817,6 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
             </select>
           </label>
         )}
-        {via === 'EMAIL' && status?.emailFrom && (
-          <div className="text-xs text-ink-muted">
-            From <b>{status.emailFrom.label}</b>
-          </div>
-        )}
         {offline && (
           <div className="text-[11px] text-amber-700">
             {via === 'WHATSAPP'
@@ -815,22 +835,12 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
             ))}
           </div>
         )}
-        {!!tpls.length && (
-          <select className="input" value="" onChange={(e) => setText(renderVars(tpls.find((t) => t.key === e.target.value)?.body ?? '', { customerName: c.name.split(' ')[0], ...(data.vars ?? {}) }))}>
-            <option value="">Insert template…</option>
-            {tpls.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        )}
+        {via !== 'EMAIL' && templatePicker('input')}
         {!!missing.length && (
           <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
             Replace {missing.map((m) => `{{${m}}}`).join(', ')} with the real details before sending.
           </div>
         )}
-        {via === 'EMAIL' && <input className="input" placeholder="Subject (default: TravelBit Holidays)" value={subject} onChange={(e) => setSubject(e.target.value)} />}
         {file && (
           <div className="flex items-center gap-2 rounded-xl border border-forest/20 bg-mint-soft px-3 py-1.5 text-xs text-forest">
             <Paperclip className="h-3.5 w-3.5 shrink-0" />
@@ -849,13 +859,66 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
             </button>
           </div>
         )}
+        <input ref={fileRef} type="file" className="hidden" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        {via === 'EMAIL' ? (
+          mailOpen ? (
+            <div className="overflow-hidden rounded-2xl border border-[#dadce0] bg-white text-[#202124] shadow-md [font-family:Roboto,Arial,sans-serif]">
+              <div className="flex items-center gap-2 border-b border-[#eceff1] px-4 py-1.5 text-sm">
+                <span className="w-14 shrink-0 text-[#5f6368]">From</span>
+                <span className="min-w-0 flex-1 truncate">{status?.emailFrom?.label ?? 'No email account connected'}</span>
+                <button type="button" className="rounded p-0.5 text-[#5f6368] hover:bg-[#f1f3f4]" onClick={() => setComposing(false)} aria-label="Close" title="Close (your text is kept)">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex items-center gap-2 border-b border-[#eceff1] px-4 py-1.5 text-sm">
+                <span className="w-14 shrink-0 text-[#5f6368]">To</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {c.name} <span className="text-[#5f6368]">&lt;{c.email}&gt;</span>
+                </span>
+              </div>
+              <label className="flex items-center gap-2 border-b border-[#eceff1] px-4 py-1.5 text-sm">
+                <span className="w-14 shrink-0 text-[#5f6368]">Subject</span>
+                <input className="min-w-0 flex-1 bg-transparent outline-none" maxLength={200} placeholder="TravelBit Holidays" value={subject} onChange={(e) => setSubject(e.target.value)} />
+              </label>
+              <textarea
+                autoFocus
+                className="block w-full resize-y border-0 bg-transparent px-4 py-2 text-sm leading-normal outline-none [font-family:Arial,Helvetica,sans-serif] focus:ring-0"
+                rows={4}
+                aria-label="Email text"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit();
+                }}
+              />
+              <div className="flex items-center gap-1 px-3 pb-3 pt-1">
+                <button
+                  type="button"
+                  className="mr-1 rounded-full bg-[#0b57d0] px-6 py-2 text-sm font-medium text-white hover:bg-[#0842a0] disabled:opacity-50"
+                  disabled={(!text.trim() && !file) || !!missing.length || send.isPending}
+                  onClick={submit}
+                  title="Send (Ctrl + Enter)"
+                >
+                  {send.isPending ? 'Sending…' : 'Send'}
+                </button>
+                <button type="button" className="rounded-full p-2 text-[#444746] hover:bg-[#f1f3f4]" onClick={() => fileRef.current?.click()} title="Attach a file (up to 25 MB)" aria-label="Attach file">
+                  <Paperclip className="h-4 w-4" />
+                </button>
+                {ai.data?.available && ai.data.features?.copilotEnabled !== false && (
+                  <button type="button" className="rounded-full p-2 text-[#444746] hover:bg-[#f1f3f4]" disabled={suggest.isPending} onClick={() => suggest.mutate()} title="Suggest a reply with AI" aria-label="Suggest a reply with AI">
+                    <Sparkles className={clsx('h-4 w-4', suggest.isPending && 'animate-pulse')} />
+                  </button>
+                )}
+                {templatePicker('ml-auto min-w-0 max-w-[45%] cursor-pointer rounded-full border-0 bg-transparent px-2 py-1.5 text-xs text-[#444746] outline-none hover:bg-[#f1f3f4]')}
+              </div>
+            </div>
+          ) : (
+            <button type="button" className="inline-flex items-center gap-2 rounded-full border border-[#747775] bg-white px-5 py-2 text-sm font-medium text-[#444746] hover:bg-[#f1f3f4]" onClick={() => setComposing(true)}>
+              <Reply className="h-4 w-4" /> {text.trim() ? 'Continue draft' : lastEmail ? 'Reply' : 'Compose'}
+            </button>
+          )
+        ) : (
         <div className="flex gap-2">
-          <input
-            ref={fileRef}
-            type="file"
-            className="hidden"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
           <button
             type="button"
             className="btn-outline shrink-0 self-end !px-3"
@@ -884,7 +947,8 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
             <Send className="h-4 w-4" /> <span className="hidden sm:inline">{send.isPending ? 'Sending…' : v.button}</span>
           </button>
         </div>
-        <div className="text-[10px] text-ink-faint">Ctrl + Enter to send.</div>
+        )}
+        {via !== 'EMAIL' && <div className="text-[10px] text-ink-faint">Ctrl + Enter to send.</div>}
       </footer>
       <Modal open={!!parsed} onClose={() => setParsed(null)} title="Read with AI">
         {parsed && (

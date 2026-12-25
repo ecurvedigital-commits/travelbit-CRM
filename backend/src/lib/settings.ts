@@ -95,7 +95,7 @@ export const SETTING_DEFAULTS = {
     digest: { morningEnabled: true, morningTime: '09:00', eveningEnabled: true, eveningTime: '20:00', recipients: [] as string[], channels: ['EMAIL'] as ('EMAIL' | 'WHATSAPP')[] },
     leadReport: { enabled: true, time: '21:00', emails: [] as string[] },
     autoReply: { enabled: true, useAi: true, maxPerConversationPerDay: 50, fallbackText: '' },
-    ai: { autoExtract: true, autoScore: true, copilotEnabled: true, attachmentParseEnabled: true, defaultLanguage: 'hinglish' as 'hinglish' | 'english', model: 'gemini-2.5-flash' },
+    ai: { autoExtract: true, autoScore: true, copilotEnabled: true, attachmentParseEnabled: true, defaultLanguage: 'hinglish' as 'hinglish' | 'english', model: 'gemini-3.5-flash-lite' },
   },
 };
 

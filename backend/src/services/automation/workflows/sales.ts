@@ -17,6 +17,7 @@ import { resolveChannels, sendForCtx } from '../actions';
 import { automationActivity } from '../staff';
 import { addDaysToKey, dateKey } from '../time';
 import { registerDailyScan } from '../daily';
+import { promisedFollowUp } from './followups';
 import type { ExecCtx, JobOutcome } from '../types';
 
 const TERMINAL: EnquiryStatus[] = ['BOOKED', 'LOST', 'NOT_INTERESTED', 'INVALID'];
@@ -200,7 +201,7 @@ export async function scanColdLeads() {
   const days = Math.max(3, a.drip.coldLeadArchiveDays);
   const cutoff = new Date(Date.now() - days * 86_400_000);
   const cold = await prisma.enquiry.findMany({
-    where: { deletedAt: null, isStub: false, status: { in: ['CONTACTED', 'REQUIREMENT_GATHERED', 'QUOTE_SENT', 'NEGOTIATION'] }, lastActivityAt: { lt: cutoff }, customerId: { not: null } },
+    where: { deletedAt: null, isStub: false, status: { in: ['CONTACTED', 'REQUIREMENT_GATHERED', 'QUOTE_SENT', 'NEGOTIATION'] }, lastActivityAt: { lt: cutoff }, customerId: { not: null }, OR: [{ nextFollowUpAt: null }, { nextFollowUpAt: { lt: new Date() } }] },
     select: { id: true, customerId: true, lastActivityAt: true },
     take: 200,
   });
@@ -266,12 +267,17 @@ registerWorkflow('autoReply', async (_p, ctx) => {
   if (sentToday >= a.autoReply.maxPerConversationPerDay) return { status: 'SKIPPED', summary: `Daily auto-reply limit reached (${a.autoReply.maxPerConversationPerDay}) – a consultant should take over` };
 
   const company = await getSetting('company');
+  const promised = await promisedFollowUp(msg.id); // the customer just asked to be contacted later
   let text: string | null = null;
   let how = 'AI reply';
   if (a.autoReply.useAi) {
     const { replySuggestions } = await import('./ai');
-    const s = await replySuggestions({ conversationId: msg.conversationId }, { name: company.shortName }).catch(() => null);
+    const s = await replySuggestions({ conversationId: msg.conversationId }, { name: company.shortName }, promised ? { promisedFollowUp: promised.when } : undefined).catch(() => null);
     if (s?.ok) text = s.replies?.map((r) => r.text?.trim()).find((t) => t && !/\{\{\s*\w+\s*\}\}/.test(t) && !SAYS_OFFLINE.test(t)) ?? null;
+  }
+  if (!text && promised) {
+    text = promised.text;
+    how = 'follow-up confirmed';
   }
   if (!text) {
     text = a.autoReply.fallbackText.trim() || (await ackText(msg.conversation.customerId, !sentToday, company.shortName));

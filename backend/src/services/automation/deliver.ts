@@ -12,7 +12,7 @@ import { waMeLink } from '../../lib/phone';
 import { getConnected } from '../../integrations/registry';
 import { officialEmailAccount } from '../../integrations/email';
 import { resolveLine } from '../../integrations/whatsapp';
-import { renderTemplate, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppTemplateToCustomer, sendWhatsAppToCustomer } from '../messaging.service';
+import { type ChatAttachment, renderTemplate, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppTemplateToCustomer, sendWhatsAppToCustomer } from '../messaging.service';
 import {
   DeferError,
   consentDecision,
@@ -41,6 +41,8 @@ export interface DeliverInput {
   reply?: boolean;
   vars: Record<string, string>;
   pdf?: () => Promise<{ buffer: Buffer; filename: string }>;
+  /** Files sent with the message. WhatsApp takes them only inside the 24-hour window. */
+  files?: ChatAttachment[];
   dryRun: boolean;
   ruleKey?: string;
   language?: 'hinglish' | 'english';
@@ -67,6 +69,8 @@ export interface DeliverResult {
   fallbackUrl?: string;
   preview?: string;
   wouldDeferUntil?: string;
+  /** The message went out, but these files did not. */
+  fileErrors?: string[];
   attempts: Attempt[];
 }
 
@@ -89,8 +93,10 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
   if (!consent.ok) return { status: 'SKIPPED', code: consent.code, reason: consent.reason, attempts: [] };
 
   const tpl = input.templateKey ? await pickTemplate(input.templateKey, input.language) : null;
-  if (input.templateKey && !tpl) return { status: 'SKIPPED', code: 'NO_TEMPLATE', reason: `Template "${input.templateKey}" is missing or inactive`, attempts: [] };
+  if (input.templateKey && !tpl && !input.text) return { status: 'SKIPPED', code: 'NO_TEMPLATE', reason: `Template "${input.templateKey}" is missing or inactive`, attempts: [] };
   const text = renderTemplate(input.text ?? tpl!.body, input.vars).trim();
+  // an approved WhatsApp template always delivers its own wording, so that is what the inbox must show
+  const templateText = tpl ? renderTemplate(tpl.body, input.vars).trim() : text;
   const subject = renderTemplate(input.subject ?? tpl?.subject ?? `${input.vars.companyName ?? 'TravelBit Holidays'} – update`, input.vars);
   if (!text) return { status: 'SKIPPED', code: 'EMPTY', reason: 'Message text is empty', attempts: [] };
 
@@ -114,6 +120,15 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
   const attempts: Attempt[] = [];
   const meta = { automation: true, ...(input.ruleKey ? { rule: input.ruleKey } : {}) };
   const templateName = input.templateKey ?? 'automation';
+  /** Files go one by one after the text; a failed file never re-sends the text. */
+  const sendFiles = async (send: (f: ChatAttachment) => Promise<{ sent: boolean; reason?: string }>) => {
+    const errors: string[] = [];
+    for (const f of input.files ?? []) {
+      const r = await send(f).catch((e: Error) => ({ sent: false, reason: e.message }));
+      if (!r.sent) errors.push(`${f.filename}: ${r.reason ?? 'not sent'}`);
+    }
+    return errors.length ? { fileErrors: errors } : {};
+  };
 
   for (const channel of [...new Set(input.channels)]) {
     const skip = (code: string, reason: string, fallbackUrl?: string) => attempts.push({ channel, status: 'SKIPPED', code, reason, fallbackUrl });
@@ -154,10 +169,13 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
       }
       const r =
         plan.mode === 'TEMPLATE'
-          ? await sendWhatsAppTemplateToCustomer(customer, plan.templateName, tpl!.waLanguage, templateVarOrder(tpl!.body).map((k) => input.vars[k] || '-'), text, { templateName, meta })
+          ? await sendWhatsAppTemplateToCustomer(customer, plan.templateName, tpl!.waLanguage, templateVarOrder(tpl!.body).map((k) => input.vars[k] || '-'), templateText, { templateName, meta })
           : await sendWhatsAppToCustomer(customer, text, { templateName, meta, ...(input.pdf ? { pdf: await input.pdf() } : {}) });
       attempts.push({ channel, status: r.sent ? 'SENT' : 'NOT_SENT', reason: r.reason, fallbackUrl: r.fallbackUrl, messageId: r.messageId, mode: plan.mode });
-      if (r.sent) return { status: 'SENT', channel, messageId: r.messageId, preview: text, attempts };
+      if (r.sent) {
+        const files = plan.mode === 'FREEFORM' ? await sendFiles((f) => sendWhatsAppToCustomer(customer, '', { attachment: f, templateName, meta })) : {};
+        return { status: 'SENT', channel, messageId: r.messageId, preview: plan.mode === 'TEMPLATE' ? templateText : text, attempts, ...files };
+      }
       continue;
     }
 
@@ -175,7 +193,8 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
         return { status: 'DRY_RUN', channel, preview: text, wouldDeferUntil: wouldDeferUntil ? formatIST(wouldDeferUntil) : undefined, attempts };
       }
       const pdf = input.pdf ? await input.pdf() : null;
-      const r = await sendEmailToCustomer(customer, subject, text, { templateName, meta, ...(pdf ? { attachments: [{ filename: pdf.filename, content: pdf.buffer }] } : {}) });
+      const mailFiles = [...(pdf ? [{ filename: pdf.filename, content: pdf.buffer }] : []), ...(input.files ?? []).map((f) => ({ filename: f.filename, content: f.buffer }))];
+      const r = await sendEmailToCustomer(customer, subject, text, { templateName, meta, ...(mailFiles.length ? { attachments: mailFiles } : {}) });
       attempts.push({ channel, status: r.sent ? 'SENT' : 'NOT_SENT', reason: r.reason, fallbackUrl: r.fallbackUrl, messageId: r.messageId, mode: 'FREEFORM' });
       if (r.sent) return { status: 'SENT', channel, messageId: r.messageId, preview: text, attempts };
       continue;
@@ -204,7 +223,7 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
       }
       const r = await sendSocialToCustomer(customer.id, channel, text, { templateName, meta });
       attempts.push({ channel, status: r.sent ? 'SENT' : 'NOT_SENT', reason: r.reason, messageId: r.messageId, mode: 'FREEFORM' });
-      if (r.sent) return { status: 'SENT', channel, messageId: r.messageId, preview: text, attempts };
+      if (r.sent) return { status: 'SENT', channel, messageId: r.messageId, preview: text, attempts, ...(await sendFiles((f) => sendSocialToCustomer(customer.id, channel, '', { attachment: f, templateName, meta }))) };
       continue;
     }
 

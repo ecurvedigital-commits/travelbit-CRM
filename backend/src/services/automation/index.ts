@@ -7,6 +7,7 @@ import './rulesEngine';
 import './actions';
 import './worker';
 import './workflows/sales';
+import './workflows/followups';
 import './workflows/ai';
 import './workflows/operations';
 import './workflows/accounts';

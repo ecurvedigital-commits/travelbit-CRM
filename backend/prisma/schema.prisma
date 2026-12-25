@@ -1109,7 +1109,16 @@ model FollowUp {
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
   reschedules     FollowUpReschedule[]
+  autoSend        Boolean              @default(false) // the CRM sends `message` + `attachments` at dueAt
+  channel         Channel? // where to send first (null = from type)
+  message         String?
+  attachments     Json? // [{ name, url, mimeType, size }]
+  sourceMessageId String?              @unique // the customer message that asked for this
+  sentAt          DateTime?
+  sendError       String?
+  filesPending    Boolean              @default(false) // wait for the customer's reply (WhatsApp 24-hour rule)
 
+  @@index([customerId, status])
   @@index([assignedToId, status, dueAt])
   @@index([enquiryId])
 }
@@ -1165,8 +1174,16 @@ model Message {
   deliveredAt    DateTime?
   readAt         DateTime?
   createdAt      DateTime         @default(now())
+  html           MessageHtml?
 
   @@index([conversationId, createdAt])
+}
+
+/// Formatted body of an incoming email (empty = the mail was plain text).
+model MessageHtml {
+  messageId String  @id
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  html      String
 }
 
 model MessageTemplate {

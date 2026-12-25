@@ -5,6 +5,9 @@
  * Falls back to a strict travel-intent + anti-newsletter/spam classifier when no
  * external verifyUrl is configured.
  */
+import { z } from 'zod';
+import { geminiJson } from '../services/automation/gemini';
+import { redactPII } from '../services/automation/log';
 import { getCredentials } from './registry';
 import { hmacSha256Hex } from '../lib/crypto';
 import { logger } from '../lib/logger';
@@ -71,7 +74,7 @@ export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
   return { valid: false, reason: 'No travel or enquiry intent detected', via: 'builtin' };
 }
 
-async function verifyWithGemini(apiKey: string, input: LeadCheckInput): Promise<LeadCheckResult | null> {
+async function verifyWithGemini(input: LeadCheckInput): Promise<LeadCheckResult | null> {
   const prompt = [
     'You are a strict lead-qualification filter for TravelBit Holidays, an Indian travel agency selling domestic & international tour packages, Char Dham/Kedarnath yatras, hotels, and cabs.',
     'Decide if this inbound message is a genuine potential travel customer enquiry (valid: true) OR spam, promo, engagement-bait ("like comment share"), B2B vendor pitch, OTP/newsletter, or unrelated casual chatter (valid: false).',
@@ -81,32 +84,14 @@ async function verifyWithGemini(apiKey: string, input: LeadCheckInput): Promise<
     input.senderName ? `Sender: ${input.senderName}` : '',
     input.email ? `Email: ${input.email}` : '',
     input.subject ? `Subject: ${input.subject}` : '',
-    `Message: ${(input.text || '').slice(0, 1200)}`,
+    `Message: ${redactPII(input.text || '').slice(0, 1200)}`,
   ]
     .filter(Boolean)
     .join('\n');
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0 },
-      }),
-      signal: AbortSignal.timeout(6_000),
-    },
-  );
-  if (!res.ok) return null;
-  const data = (await res.json().catch(() => null)) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
-  } | null;
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) return null;
-  const parsed = JSON.parse(rawText) as { valid?: boolean; reason?: string };
-  if (typeof parsed.valid !== 'boolean') return null;
-  return { valid: parsed.valid, reason: parsed.reason || (parsed.valid ? 'Verified by Gemini AI' : 'Filtered by Gemini AI'), via: 'fastapi_n8n' };
+  const res = await geminiJson(z.object({ valid: z.boolean(), reason: z.string().catch('') }), prompt, { temperature: 0, timeoutMs: 6_000, task: 'lead-filter' });
+  if (!res.ok) return null; // the built-in filter decides
+  return { valid: res.data.valid, reason: res.data.reason || (res.data.valid ? 'Verified by Gemini AI' : 'Filtered by Gemini AI'), via: 'fastapi_n8n' };
 }
 
 export async function verifyPotentialLead(input: LeadCheckInput): Promise<LeadCheckResult> {
@@ -142,7 +127,7 @@ export async function verifyPotentialLead(input: LeadCheckInput): Promise<LeadCh
     }
     const geminiKey = creds?.config.geminiApiKey?.trim();
     if (geminiKey && creds?.status === 'CONNECTED') {
-      const ai = await verifyWithGemini(geminiKey, input);
+      const ai = await verifyWithGemini(input);
       if (ai) return ai;
     }
   } catch (e) {

@@ -12,6 +12,7 @@ import { EnquiryStatus, StatusPill, BookingStatus, PaymentStatus } from '../comp
 import { SendResult, type SendResultData } from '../components/SendResult';
 import { Bubble, isUnsent } from '../components/Bubble';
 import { AutomationStrip, EnquiryAiCard, LeadTierBadge } from '../components/AutomationBits';
+import { FollowUpFiles } from '../components/FollowUpMessage';
 import { DocumentsPanel, ScheduleFollowUp, Timeline } from '../components/Panels';
 import { useStatusChange } from '../components/StatusChanger';
 import { ENQUIRY_STATUSES, GROUP_SIZES, HOTEL_CATEGORIES, LOST_REASONS, SOURCES, groupLabel, hotelLabel } from '../utils/labels';
@@ -414,7 +415,7 @@ function MessagesTab({ e }: { e: any }) {
           <Empty title="No messages yet" hint="WhatsApp messages, emails and call logs with this customer appear here." />
         ) : (
           <div className="scroll-thin max-h-[480px] space-y-2 overflow-y-auto bg-[#F4F1EA] p-4 dark:bg-navy-900">
-            {messages.map((m: any) => <Bubble key={m.id} m={m} onDelete={can('inbox.use') ? (id) => delMsg.mutate(id) : undefined} />)}
+            {messages.map((m: any) => <Bubble key={m.id} m={m} contact={e.customer} latestEmail={m.id === messages.filter((x: any) => x.channel === 'EMAIL').at(-1)?.id} onDelete={can('inbox.use') ? (id) => delMsg.mutate(id) : undefined} />)}
           </div>
         )}
       </Card>
@@ -599,6 +600,10 @@ function FollowUpsTab({ e, onNew }: { e: any; onNew: () => void }) {
                   {humanize(f.type)} · {dateTime(f.dueAt)}
                 </div>
                 {f.notes && <div className="text-xs text-ink-muted">{f.notes}</div>}
+                {f.message && <div className="mt-1 whitespace-pre-wrap break-words text-xs">“{f.message}”</div>}
+                <FollowUpFiles files={f.attachments} />
+                {f.status === 'PENDING' && f.autoSend && !f.sendError && <div className="text-xs font-semibold text-success">Will be sent automatically</div>}
+                {f.status === 'PENDING' && f.sendError && <div className="text-xs font-semibold text-danger">Not sent: {f.sendError}</div>}
                 {f.outcome && <div className="text-xs text-success">Outcome: {f.outcome}</div>}
                 <div className="text-[11px] text-ink-faint">
                   {f.assignedTo?.name} {f.rescheduleCount ? `· rescheduled ${f.rescheduleCount}×` : ''}

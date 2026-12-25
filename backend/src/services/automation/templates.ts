@@ -15,6 +15,22 @@ export interface TemplateSeed {
 
 export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
   {
+    key: 'scheduled_followup',
+    name: 'Auto: scheduled follow-up (Hinglish)',
+    channel: 'WHATSAPP',
+    category: 'Automation',
+    subject: 'Your trip enquiry – {{companyName}}',
+    body: 'Namaste {{customerName}} 🙏 {{companyName}} se aapki enquiry ({{packageName}}) ke baare mein message kar rahe hain. Kya hum aapko aage ki details bhej dein? Yahin reply kar dijiye.',
+  },
+  {
+    key: 'scheduled_followup_en',
+    name: 'Auto: scheduled follow-up (English)',
+    channel: 'WHATSAPP',
+    category: 'Automation',
+    subject: 'Your trip enquiry – {{companyName}}',
+    body: 'Namaste {{customerName}} 🙏 This is {{companyName}} about your enquiry ({{packageName}}). Shall we send you the details? Please reply here.',
+  },
+  {
     key: 'welcome_enquiry',
     name: 'Auto: welcome (Hinglish)',
     channel: 'WHATSAPP',

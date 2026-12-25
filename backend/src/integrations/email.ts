@@ -4,6 +4,7 @@ import MailComposer from 'nodemailer/lib/mail-composer';
 import { ImapFlow } from 'imapflow';
 import { logger } from '../lib/logger';
 import { getSetting } from '../lib/settings';
+import { textToGmailHtml } from '../lib/emailHtml';
 import { getConnected, getCredentials, type EmailAccount } from './registry';
 
 interface SmtpConfig {
@@ -39,7 +40,7 @@ export async function verifySmtp(provider: 'smtp' | 'gmail' = 'smtp'): Promise<{
 const addressOf = (s?: string) => (s?.match(/[^<\s"]+@[^>\s"]+/)?.[0] ?? '').toLowerCase();
 
 /**
- * The account every customer email goes out from: the mailbox that belongs to the company's
+ * The account every email goes out from (customers, suppliers, reports): the mailbox that belongs to the company's
  * official address (Settings → Company → email) or to any info@ address. Without one it is account 1, then 2.
  */
 export async function officialEmailAccount(): Promise<{ account: EmailAccount; address: string; connected: boolean } | null> {
@@ -93,56 +94,44 @@ async function saveToSent(cfg: SmtpConfig, raw: Buffer, messageId: string) {
 
 export type EmailResult = { sent: true; externalId: string; account?: string } | { sent: false; reason: string; fallbackUrl: string; account?: string };
 
+/** Every email leaves from the official (info@) account – never silently from the other one. */
 export async function sendEmail(opts: {
   to: string;
   subject: string;
   text: string;
   html?: string;
   attachments?: { filename: string; content: Buffer }[];
-  /** Preferred account; the other connected one is used if it is offline or fails. */
-  provider?: EmailAccount | null;
-  /** Customer mail: only ever from the official (info@) account – never silently from the other one. */
-  official?: boolean;
   /** Message-ID of the customer's email this answers, so it stays in the same thread. */
   inReplyTo?: string;
   /** Sent by an automation: tells other mail robots not to answer it (prevents reply loops). */
   automated?: boolean;
 }): Promise<EmailResult> {
   const mailto = `mailto:${encodeURIComponent(opts.to)}?subject=${encodeURIComponent(opts.subject)}&body=${encodeURIComponent(opts.text.slice(0, 1500))}`;
-  const order: ('smtp' | 'gmail')[] = opts.provider === 'gmail' ? ['gmail', 'smtp'] : ['smtp', 'gmail'];
-  const configs: (SmtpConfig & { account: string })[] = [];
-  const main = opts.official ? await officialEmailAccount() : null;
-  if (opts.official && main && !main.connected) return { sent: false, reason: `Official email ${main.address} is not connected – check Settings → Integrations`, fallbackUrl: mailto, account: main.account };
-  for (const p of main ? [main.account] : order) {
-    const c = await getConnected<SmtpConfig>(p);
-    if (c) configs.push({ ...c, account: p });
+  const main = await officialEmailAccount();
+  if (!main) return { sent: false, reason: 'Email (SMTP) not connected', fallbackUrl: mailto };
+  const cfg = main.connected ? await getConnected<SmtpConfig>(main.account) : null;
+  if (!cfg) return { sent: false, reason: `Official email ${main.address} is not connected – check Settings → Integrations`, fallbackUrl: mailto, account: main.account };
+  try {
+    // the display name stays, the address is always the official one
+    const from = addressOf(cfg.from) !== main.address ? { name: cfg.from.split('<')[0].replace(/["']/g, '').trim().replace(/^\S+@\S+$/, '') || (await getSetting('company')).shortName, address: main.address } : cfg.from;
+    const messageId = `<${crypto.randomUUID()}@${main.address.split('@')[1] || 'travelbit.local'}>`;
+    const raw = await new MailComposer({
+      from,
+      to: opts.to,
+      subject: opts.subject,
+      text: opts.text,
+      html: opts.html ?? textToGmailHtml(opts.text),
+      attachments: opts.attachments,
+      messageId,
+      ...(opts.inReplyTo ? { inReplyTo: opts.inReplyTo, references: opts.inReplyTo } : {}),
+      ...(opts.automated ? { headers: { 'Auto-Submitted': 'auto-replied' } } : {}),
+    })
+      .compile()
+      .build();
+    await transport(cfg).sendMail({ envelope: { from: main.address || cfg.user, to: opts.to }, raw });
+    void saveToSent(cfg, raw, messageId);
+    return { sent: true, externalId: messageId, account: main.account };
+  } catch (e) {
+    return { sent: false, reason: (e as Error).message || 'Email send failed', fallbackUrl: mailto, account: main.account };
   }
-  if (!configs.length) return { sent: false, reason: 'Email (SMTP) not connected', fallbackUrl: mailto };
-  let lastErr = '';
-  for (const cfg of configs) {
-    try {
-      // the display name stays, the address is always the official one
-      const from = main && addressOf(cfg.from) !== main.address ? { name: cfg.from.split('<')[0].replace(/["']/g, '').trim().replace(/^\S+@\S+$/, '') || (await getSetting('company')).shortName, address: main.address } : cfg.from;
-      const messageId = `<${crypto.randomUUID()}@${(main?.address || addressOf(cfg.from) || addressOf(cfg.user)).split('@')[1] || 'travelbit.local'}>`;
-      const raw = await new MailComposer({
-        from,
-        to: opts.to,
-        subject: opts.subject,
-        text: opts.text,
-        html: opts.html,
-        attachments: opts.attachments,
-        messageId,
-        ...(opts.inReplyTo ? { inReplyTo: opts.inReplyTo, references: opts.inReplyTo } : {}),
-        ...(opts.automated ? { headers: { 'Auto-Submitted': 'auto-replied' } } : {}),
-      })
-        .compile()
-        .build();
-      await transport(cfg).sendMail({ envelope: { from: main?.address || addressOf(cfg.from) || cfg.user, to: opts.to }, raw });
-      if (opts.official) void saveToSent(cfg, raw, messageId);
-      return { sent: true, externalId: messageId, account: cfg.account };
-    } catch (e) {
-      lastErr = (e as Error).message;
-    }
-  }
-  return { sent: false, reason: lastErr || 'Email send failed', fallbackUrl: mailto };
 }
