@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import { geminiJson } from '../services/automation/gemini';
 import { redactPII } from '../services/automation/log';
+import { REGIONAL_TRAVEL } from '../services/automation/language';
 import { getCredentials } from './registry';
 import { hmacSha256Hex } from '../lib/crypto';
 import { logger } from '../lib/logger';
@@ -52,14 +53,15 @@ export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
   if (SOCIAL_SPAM.test(combined)) {
     return { valid: false, reason: 'Spam / promo / engagement-bait message', via: 'builtin', spam: true };
   }
-  if (JUNK_BODY.test(combined) && !TRAVEL_INTENT.test(combined)) {
+  const travel = TRAVEL_INTENT.test(combined) || REGIONAL_TRAVEL.test(combined);
+  if (JUNK_BODY.test(combined) && !travel) {
     return { valid: false, reason: 'Marketing/notification email without travel intent', via: 'builtin', spam: true };
   }
   if (input.channel === 'EMAIL') {
     if (B2B_VENDOR.test(combined)) {
       return { valid: false, reason: 'B2B / vendor promotional email', via: 'builtin' };
     }
-    if (!TRAVEL_INTENT.test(combined)) {
+    if (!travel) {
       return { valid: false, reason: 'No travel/tour enquiry keywords found', via: 'builtin' };
     }
     return { valid: true, reason: 'Matched travel enquiry keywords', via: 'builtin' };
@@ -68,7 +70,7 @@ export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
   if (/^\[(ig_reel|story_mention|sticker|like|share|thumbs_up|attachment|message)\]$/i.test(text) || /^(instagram|messenger) chat$/i.test(text)) {
     return { valid: false, reason: 'Non-lead media/reel share', via: 'builtin', spam: true };
   }
-  if (TRAVEL_INTENT.test(combined) || ENQUIRY_PHRASE.test(combined)) {
+  if (travel || ENQUIRY_PHRASE.test(combined)) {
     return { valid: true, reason: 'Potential travel enquiry', via: 'builtin' };
   }
   return { valid: false, reason: 'No travel or enquiry intent detected', via: 'builtin' };
@@ -78,6 +80,7 @@ async function verifyWithGemini(input: LeadCheckInput): Promise<LeadCheckResult 
   const prompt = [
     'You are a strict lead-qualification filter for TravelBit Holidays, an Indian travel agency selling domestic & international tour packages, Char Dham/Kedarnath yatras, hotels, and cabs.',
     'Decide if this inbound message is a genuine potential travel customer enquiry (valid: true) OR spam, promo, engagement-bait ("like comment share"), B2B vendor pitch, OTP/newsletter, or unrelated casual chatter (valid: false).',
+    'The message may be in any language (Hindi, Marathi, Bengali, Gujarati, Tamil …); the language never makes it invalid.',
     'Reply ONLY with JSON: {"valid": boolean, "reason": "short 3-8 word reason"}',
     '',
     `Channel: ${input.channel}`,

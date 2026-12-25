@@ -541,7 +541,7 @@ function ConfigTab() {
           <div className="space-y-3">
             {tog('welcome', 'enabled', 'Welcome message', 'Sent on the channel the lead came from.')}
             {chans('welcome', 'channels', ['WHATSAPP', 'EMAIL', 'INSTAGRAM', 'MESSENGER'])}
-            <Field label="Language">
+            <Field label="Language (if the customer's is not known)">
               <Select value={s.welcome.language} disabled={!manage} onChange={(e) => set('welcome', 'language', e.target.value)} options={[['hinglish', 'Hinglish'], ['english', 'English']]} />
             </Field>
             {tog('offHours', 'enabled', 'Off-hours reply', 'Thanks the customer and asks for the trip details. It never says the office is closed.')}
@@ -686,7 +686,7 @@ function ConfigTab() {
             {tog('ai', 'copilotEnabled', 'Reply suggestions in the Inbox')}
             {tog('ai', 'attachmentParseEnabled', 'Read payment screenshots & ID proofs', 'Always waits for a person to confirm.')}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Reply language">
+              <Field label="Reply language (if the customer's is not known)">
                 <Select value={s.ai.defaultLanguage} disabled={!manage} onChange={(e) => set('ai', 'defaultLanguage', e.target.value)} options={[['hinglish', 'Hinglish'], ['english', 'English']]} />
               </Field>
               <Field label="Model">

@@ -89,6 +89,20 @@ describe('official email', () => {
     expect(appended[0]).toEqual({ path: 'INBOX.Sent', raw: sent[0].raw });
   });
 
+  it('info@ stays the sender even when the company email in Settings is the Gmail address', async () => {
+    const { getSetting, setSetting } = await import('../../src/lib/settings');
+    const { sendEmail } = await import('../../src/integrations/email');
+    const company = await getSetting('company');
+    await setSetting('company', { ...company, email: 'someone@gmail.com' });
+    try {
+      await sendEmail({ to: 'a@example.com', subject: 'x', text: 'Namaste' });
+      expect(sent[0].envelope.from).toBe('info@travelbitholidays.co.in');
+      expect(sent[0].host).toBe('smtp.hostinger.com');
+    } finally {
+      await setSetting('company', company);
+    }
+  });
+
   it('is formatted like a mail written in Gmail, with text escaped and links clickable', async () => {
     const { textToGmailHtml } = await import('../../src/lib/emailHtml');
     expect(textToGmailHtml('Hi <b>\n\nSee https://travelbitholidays.co/a?x=1&y=2.')).toBe(

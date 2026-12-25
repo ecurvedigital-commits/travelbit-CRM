@@ -1,5 +1,5 @@
 /**
- * Claude CRM assistant – a slide-over chat available on every page.
+ * Claude CRM assistant – a chat popup in the corner of every page; the page behind it stays usable.
  * It looks things up as the signed-in user; every change it prepares appears as a card
  * that does nothing until the user presses Confirm.
  */
@@ -169,126 +169,129 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   const unavailable = status.data && !status.data.available;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end bg-navy/30 backdrop-blur-[1px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside role="dialog" aria-label="CRM assistant" className="animate-pop-in flex h-full w-full max-w-[460px] flex-col bg-white shadow-lift">
-        <header className="flex items-center gap-2 border-b border-ink-line px-4 py-3">
-          <div className="grid h-8 w-8 place-items-center rounded-full bg-forest text-white">
-            <Bot className="h-4 w-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-bold">{chat.data?.title && chat.data.title !== 'New chat' ? chat.data.title : 'CRM assistant'}</div>
-            <div className="text-[11px] text-ink-muted">Claude · looks up and prepares; you confirm every change</div>
-          </div>
-          <button className="btn-ghost btn-sm !px-2" title="Chat history" aria-label="Chat history" onClick={() => setShowHistory((v) => !v)}>
-            <History className="h-4 w-4" />
-          </button>
-          <button className="btn-ghost btn-sm !px-2" title="New chat" aria-label="New chat" onClick={() => { setChatId(null); setShowHistory(false); localStorage.removeItem(STORE); }}>
-            <Plus className="h-4 w-4" />
-          </button>
-          <button className="btn-ghost btn-sm !px-2" onClick={onClose} aria-label="Close">
-            <X className="h-4 w-4" />
-          </button>
-        </header>
+    <aside
+      role="dialog"
+      aria-label="CRM assistant" data-assistant
+      className="animate-pop-in fixed inset-0 z-40 flex flex-col overflow-hidden bg-white shadow-lift sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[min(640px,calc(100dvh-6.5rem))] sm:w-[400px] sm:rounded-2xl sm:border sm:border-ink-line"
+    >
+      <header className="flex items-center gap-1 border-b border-ink-line px-3 py-2.5">
+        <div className="mr-1 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-forest text-white">
+          <Bot className="h-4 w-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-bold">{chat.data?.title && chat.data.title !== 'New chat' ? chat.data.title : 'CRM assistant'}</div>
+          <div className="truncate text-[11px] text-ink-muted">Claude · you confirm every change</div>
+        </div>
+        <button className="btn-ghost btn-sm !px-2" title="Chat history" aria-label="Chat history" onClick={() => setShowHistory((v) => !v)}>
+          <History className="h-4 w-4" />
+        </button>
+        <button className="btn-ghost btn-sm !px-2" title="New chat" aria-label="New chat" onClick={() => { setChatId(null); setShowHistory(false); localStorage.removeItem(STORE); }}>
+          <Plus className="h-4 w-4" />
+        </button>
+        <button className="btn-ghost btn-sm !px-2" onClick={onClose} aria-label="Close">
+          <X className="h-4 w-4" />
+        </button>
+      </header>
 
-        {showHistory && (
-          <div className="max-h-64 overflow-y-auto border-b border-ink-line bg-slate-50 text-sm">
-            {chats.isLoading ? (
-              <div className="p-3 text-ink-muted">Loading…</div>
-            ) : !chats.data?.length ? (
-              <div className="p-3 text-ink-muted">No earlier chats.</div>
-            ) : (
-              chats.data.map((c) => (
-                <div key={c.id} className={clsx('flex items-center gap-2 px-4 py-2 hover:bg-white', c.id === chatId && 'bg-white font-semibold')}>
-                  <button className="min-w-0 flex-1 truncate text-left" onClick={() => { setChatId(c.id); setShowHistory(false); }}>
-                    {c.title}
-                  </button>
-                  <span className="shrink-0 text-[11px] text-ink-faint">{new Date(c.updatedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span>
-                  <button className="shrink-0 text-ink-faint hover:text-danger" aria-label="Delete chat" onClick={() => confirm('Delete this chat?') && del.mutate(c.id)}>
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))
+      {showHistory && (
+        <div className="max-h-64 overflow-y-auto border-b border-ink-line bg-slate-50 text-sm">
+          {chats.isLoading ? (
+            <div className="p-3 text-ink-muted">Loading…</div>
+          ) : !chats.data?.length ? (
+            <div className="p-3 text-ink-muted">No earlier chats.</div>
+          ) : (
+            chats.data.map((c) => (
+              <div key={c.id} className={clsx('flex items-center gap-2 px-4 py-2 hover:bg-white', c.id === chatId && 'bg-white font-semibold')}>
+                <button className="min-w-0 flex-1 truncate text-left" onClick={() => { setChatId(c.id); setShowHistory(false); }}>
+                  {c.title}
+                </button>
+                <span className="shrink-0 text-[11px] text-ink-faint">{new Date(c.updatedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span>
+                <button className="shrink-0 text-ink-faint hover:text-danger" aria-label="Delete chat" onClick={() => confirm('Delete this chat?') && del.mutate(c.id)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      <div className="scroll-thin min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#F7F5F0] p-4">
+        {unavailable && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            {status.data!.reason}
+            {can('settings.system') && (
+              <div className="mt-1">
+                <Link to="/settings?tab=integrations" className="font-semibold underline" onClick={onClose}>
+                  Open Settings → Integrations
+                </Link>
+              </div>
             )}
           </div>
         )}
-
-        <div className="scroll-thin min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#F7F5F0] p-4">
-          {unavailable && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-              {status.data!.reason}
-              {can('settings.system') && (
-                <div className="mt-1">
-                  <Link to="/settings?tab=integrations" className="font-semibold underline" onClick={onClose}>
-                    Open Settings → Integrations
-                  </Link>
-                </div>
-              )}
+        {!items.length && !optimistic && !current && !failed && !unavailable && (
+          <div className="space-y-3 pt-6 text-center">
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-mint text-forest">
+              <Bot className="h-6 w-6" />
             </div>
-          )}
-          {!items.length && !optimistic && !current && !failed && !unavailable && (
-            <div className="space-y-3 pt-6 text-center">
-              <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-mint text-forest">
-                <Bot className="h-6 w-6" />
-              </div>
-              <div className="font-semibold">How can I help?</div>
-              <div className="mx-auto max-w-xs text-xs text-ink-muted">Ask about leads, follow-ups, quotations, bookings or payments – or ask me to add a note, schedule a follow-up, draft a quote or reply to a customer.</div>
-              <div className="flex flex-col gap-1.5 pt-2">
-                {SUGGESTIONS.map((s) => (
-                  <button key={s} className="rounded-xl border border-ink-line bg-white px-3 py-2 text-left text-sm hover:bg-mint-soft" onClick={() => submit(s)}>
-                    {s}
-                  </button>
-                ))}
-              </div>
+            <div className="font-semibold">How can I help?</div>
+            <div className="mx-auto max-w-xs text-xs text-ink-muted">Ask about leads, follow-ups, quotations, bookings or payments – or ask me to add a note, schedule a follow-up, draft a quote or reply to a customer.</div>
+            <div className="flex flex-col gap-1.5 pt-2">
+              {SUGGESTIONS.map((s) => (
+                <button key={s} className="rounded-xl border border-ink-line bg-white px-3 py-2 text-left text-sm hover:bg-mint-soft" onClick={() => submit(s)}>
+                  {s}
+                </button>
+              ))}
             </div>
-          )}
-          {items.map((m, i) => (
-            <Bubble key={i} item={m} />
-          ))}
-          {(current || optimistic) && <Bubble item={{ role: 'user', text: current?.text ?? optimistic! }} />}
-          {current && (current.reply || current.tools.length > 0) && <Bubble item={{ role: 'assistant', text: current.reply || 'Looking at the results…', tools: current.tools }} />}
-          {busy && (
-            <div className="flex items-center gap-2 text-xs text-ink-muted">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {current?.reply ? 'Writing…' : 'Working on it…'}
-            </div>
-          )}
-          {failed && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-              <div>“{failed.text}” was not answered: {failed.error}</div>
-              <button className="mt-1 font-semibold underline" onClick={() => submit(failed.text)}>
-                Try again
-              </button>
-            </div>
-          )}
-          {actions.map((a) => (
-            <ActionCard key={a.id} a={a} busy={decide.isPending && decide.variables?.id === a.id} onDecide={(verb) => decide.mutate({ id: a.id, verb })} />
-          ))}
-          <div ref={end} />
-        </div>
-
-        <footer className="border-t border-ink-line p-3">
-          <div className="flex gap-2">
-            <textarea
-              className="input min-h-[44px] flex-1 resize-none"
-              rows={2}
-              placeholder={unavailable ? 'The assistant is not set up yet' : 'Ask or tell the assistant… (Enter to send, Shift+Enter for a new line)'}
-              value={text}
-              disabled={!!unavailable}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
-            />
-            <button className="btn-forest shrink-0 self-end" disabled={!text.trim() || busy || !!unavailable} onClick={() => submit()} aria-label="Send">
-              <Send className="h-4 w-4" />
+          </div>
+        )}
+        {items.map((m, i) => (
+          <Bubble key={i} item={m} />
+        ))}
+        {(current || optimistic) && <Bubble item={{ role: 'user', text: current?.text ?? optimistic! }} />}
+        {current && (current.reply || current.tools.length > 0) && <Bubble item={{ role: 'assistant', text: current.reply || 'Looking at the results…', tools: current.tools }} />}
+        {busy && (
+          <div className="flex items-center gap-2 text-xs text-ink-muted">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {current?.reply ? 'Writing…' : 'Working on it…'}
+          </div>
+        )}
+        {failed && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            <div>“{failed.text}” was not answered: {failed.error}</div>
+            <button className="mt-1 font-semibold underline" onClick={() => submit(failed.text)}>
+              Try again
             </button>
           </div>
-          <div className="mt-1 text-[10px] text-ink-faint">AI can make mistakes – check the cards before you confirm.</div>
-        </footer>
-      </aside>
-    </div>,
+        )}
+        {actions.map((a) => (
+          <ActionCard key={a.id} a={a} busy={decide.isPending && decide.variables?.id === a.id} onDecide={(verb) => decide.mutate({ id: a.id, verb })} />
+        ))}
+        <div ref={end} />
+      </div>
+
+      <footer className="border-t border-ink-line p-3">
+        <div className="flex gap-2">
+          <textarea
+            className="input min-h-[44px] flex-1 resize-none"
+            autoFocus
+            rows={2}
+            placeholder={unavailable ? 'The assistant is not set up yet' : 'Ask or tell the assistant…'}
+            value={text}
+            disabled={!!unavailable}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+          />
+          <button className="btn-forest shrink-0 self-end" disabled={!text.trim() || busy || !!unavailable} onClick={() => submit()} aria-label="Send">
+            <Send className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="mt-1 text-[10px] text-ink-faint">Enter to send, Shift+Enter for a new line. AI can make mistakes – check before you confirm.</div>
+      </footer>
+    </aside>,
     document.body,
   );
 }

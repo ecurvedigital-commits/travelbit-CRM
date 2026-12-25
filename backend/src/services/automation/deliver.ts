@@ -26,6 +26,7 @@ import {
   type MessageCategory,
 } from './guardrails';
 import { templateVarOrder } from './context';
+import { customerLanguage, translateTemplate } from './language';
 import { formatIST } from './time';
 
 export interface DeliverInput {
@@ -92,12 +93,17 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
   const consent = consentDecision(input.category, customer, input.urgent);
   if (!consent.ok) return { status: 'SKIPPED', code: consent.code, reason: consent.reason, attempts: [] };
 
-  const tpl = input.templateKey ? await pickTemplate(input.templateKey, input.language) : null;
+  // templates go out in the language the customer writes in; the setting decides only when that is not known
+  const lang = input.templateKey ? await customerLanguage(customer.id) : null;
+  const usual = input.templateKey ? await pickTemplate(input.templateKey, input.language) : null;
+  const tpl = usual && (lang?.code === 'english' || lang?.code === 'hinglish') ? await pickTemplate(input.templateKey!, lang.code) : usual;
   if (input.templateKey && !tpl && !input.text) return { status: 'SKIPPED', code: 'NO_TEMPLATE', reason: `Template "${input.templateKey}" is missing or inactive`, attempts: [] };
-  const text = renderTemplate(input.text ?? tpl!.body, input.vars).trim();
+  const own = tpl && !input.text && !input.dryRun ? await translateTemplate({ body: tpl.body, subject: tpl.subject ?? '' }, lang) : null;
+  const text = renderTemplate(input.text ?? own?.body ?? tpl!.body, input.vars).trim();
   // an approved WhatsApp template always delivers its own wording, so that is what the inbox must show
-  const templateText = tpl ? renderTemplate(tpl.body, input.vars).trim() : text;
-  const subject = renderTemplate(input.subject ?? tpl?.subject ?? `${input.vars.companyName ?? 'TravelBit Holidays'} – update`, input.vars);
+  const waTpl = tpl?.waTemplateName ? tpl : usual;
+  const templateText = waTpl ? renderTemplate(waTpl.body, input.vars).trim() : text;
+  const subject = renderTemplate(input.subject ?? (own?.subject || tpl?.subject) ?? `${input.vars.companyName ?? 'TravelBit Holidays'} – update`, input.vars);
   if (!text) return { status: 'SKIPPED', code: 'EMPTY', reason: 'Message text is empty', attempts: [] };
 
   const a = await getSetting('automation');
@@ -158,7 +164,7 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
         continue;
       }
       const win = windowState(await lastIn('WHATSAPP'), now);
-      const plan = planChannelSend('WHATSAPP', win.open, tpl?.waTemplateName);
+      const plan = planChannelSend('WHATSAPP', win.open, waTpl?.waTemplateName);
       if (plan.mode === 'SKIP') {
         skip(plan.code, plan.reason, waMeLink(to, text));
         continue;
@@ -169,7 +175,7 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
       }
       const r =
         plan.mode === 'TEMPLATE'
-          ? await sendWhatsAppTemplateToCustomer(customer, plan.templateName, tpl!.waLanguage, templateVarOrder(tpl!.body).map((k) => input.vars[k] || '-'), templateText, { templateName, meta })
+          ? await sendWhatsAppTemplateToCustomer(customer, plan.templateName, waTpl!.waLanguage, templateVarOrder(waTpl!.body).map((k) => input.vars[k] || '-'), templateText, { templateName, meta })
           : await sendWhatsAppToCustomer(customer, text, { templateName, meta, ...(input.pdf ? { pdf: await input.pdf() } : {}) });
       attempts.push({ channel, status: r.sent ? 'SENT' : 'NOT_SENT', reason: r.reason, fallbackUrl: r.fallbackUrl, messageId: r.messageId, mode: plan.mode });
       if (r.sent) {

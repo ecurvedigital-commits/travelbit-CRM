@@ -15,6 +15,7 @@ import { sendWhatsAppToCustomer, type ChatAttachment } from '../../messaging.ser
 import { readCallback } from '../callbackReader';
 import { buildVars, loadRefs } from '../context';
 import { deliverToCustomer } from '../deliver';
+import { ackIn, customerLanguage } from '../language';
 import { enqueueScheduledAction } from '../queue';
 import { registerJob, registerSystemHandler, registerWorkflow } from '../registry';
 import { automationActivity, fallbackAssignee, notifyUsers } from '../staff';
@@ -233,16 +234,18 @@ async function defaultMessage(name: string, interest: string | null | undefined,
 
 /** What the auto-reply says right after the customer asked for a later contact (used when AI is not available). */
 export async function promisedFollowUp(messageId: string) {
-  const f = await prisma.followUp.findFirst({ where: { sourceMessageId: messageId, status: 'PENDING' }, select: { dueAt: true, type: true } });
+  const f = await prisma.followUp.findFirst({ where: { sourceMessageId: messageId, status: 'PENDING' }, select: { dueAt: true, type: true, customerId: true } });
   if (!f) return null;
+  const own = f.customerId ? ackIn(await customerLanguage(f.customerId)) : null;
   const { ai } = await getSetting('automation');
   const { shortName } = await getSetting('company');
   const when = formatIST(f.dueAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   const call = f.type === 'CALL';
   return {
     when: `${call ? 'call' : 'message'} on ${when}`,
-    text:
-      ai.defaultLanguage === 'english'
+    text: own
+      ? `${own.later(when)} – ${shortName}`
+      : ai.defaultLanguage === 'english'
         ? `Sure 🙏 We will ${call ? 'call' : 'message'} you on ${when}. If you have any question before that, just write here. – ${shortName}`
         : `Zaroor 🙏 Hum aapko ${when} par ${call ? 'call' : 'message'} karenge. Tab tak koi bhi sawaal ho to yahin likh dijiye. – ${shortName}`,
   };

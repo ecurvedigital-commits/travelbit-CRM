@@ -156,7 +156,7 @@ export default function AppLayout() {
               </button>
             )}
             {can('assistant.use') && (
-              <button className="btn-ghost !px-2 text-forest" onClick={() => setAssistantOpen(true)} aria-label="CRM assistant" title="CRM assistant (Ctrl + J)">
+              <button className="btn-ghost !px-2 text-forest" onClick={() => setAssistantOpen((v) => !v)} aria-label="CRM assistant" title="CRM assistant (Ctrl + J)">
                 <Bot className="h-5 w-5" />
               </button>
             )}

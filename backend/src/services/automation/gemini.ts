@@ -239,14 +239,17 @@ export function aiLeadScore(summary: Record<string, unknown>) {
   return geminiJson(leadScoreSchema, prompt, { task: 'score' });
 }
 
-export function suggestInboxReplies(input: { history: { from: 'customer' | 'agent'; text: string }[]; context: Record<string, unknown>; language: 'hinglish' | 'english'; agentName?: string }) {
+export function suggestInboxReplies(input: { history: { from: 'customer' | 'agent'; text: string }[]; context: Record<string, unknown>; language: 'hinglish' | 'english'; customerLanguage?: string; agentName?: string }) {
   const convo = input.history
     .slice(-12)
     .map((m) => `${m.from === 'customer' ? 'Customer' : 'Agent'}: ${redactPII(m.text).slice(0, 600)}`)
     .join('\n');
   const prompt = [
     `You draft WhatsApp / chat replies for a travel consultant${input.agentName ? ` named ${input.agentName}` : ''} at ${BRAND}.`,
-    input.language === 'hinglish' ? 'Write in friendly Hinglish (Hindi in Latin script mixed with English), as Indian travel agents do on WhatsApp.' : 'Write in clear, friendly Indian English.',
+    "Write every reply in the language AND script of the customer's own latest messages: a Marathi message gets a Marathi reply, a Bengali one a Bengali reply, Hindi in Latin letters gets Hinglish, English gets English, and so on for any language. Place names, package names and numbers may stay as they are.",
+    input.customerLanguage
+      ? `The customer writes in: ${input.customerLanguage}.`
+      : `Only if their messages do not show a language, use ${input.language === 'hinglish' ? 'friendly Hinglish (Hindi in Latin script mixed with English)' : 'clear, friendly Indian English'}.`,
     'Give up to 3 alternative replies (tone: friendly / detailed / closing). Keep each under 80 words. Do not promise prices, availability or discounts that are not in the context. Ask for missing details (dates, number of travellers, departure city) when needed.',
     'Never say or hint that the office is closed, the team is offline or unavailable, or that someone will reply in office hours. Answer the customer directly.',
     'If the context has promisedFollowUp, the customer asked to be contacted later: confirm warmly that we will do so at exactly that time, and do not press for details.',

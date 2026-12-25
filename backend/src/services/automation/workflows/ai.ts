@@ -14,6 +14,7 @@ import { sanitize } from '../log';
 import { aiLeadScore, extractEnquiryRequirements, suggestInboxReplies, type Requirements } from '../gemini';
 import { blendScores, priorityForTier, ruleBasedLeadScore, tierFor } from '../scoring';
 import { dateKey, daysBetweenKeys, dbDateKey } from '../time';
+import { customerLanguage, inScript } from '../language';
 
 const OPEN = [...OPEN_STATUSES] as string[];
 
@@ -198,6 +199,10 @@ export async function replySuggestions(target: { conversationId?: string; custom
     company: (await getSetting('company')).name,
     ...extra,
   };
-  const res = await suggestInboxReplies({ history: messages.reverse().map((m) => ({ from: m.direction === 'INBOUND' ? 'customer' : 'agent', text: m.body })), context, language: a.ai.defaultLanguage, agentName: user.name.split(' ')[0] });
-  return res.ok ? { ok: true as const, channel: lastIn.channel, ...res.data, model: res.model } : { ok: false as const, reason: res.reason };
+  const lang = await customerLanguage(customerId);
+  const res = await suggestInboxReplies({ history: messages.reverse().map((m) => ({ from: m.direction === 'INBOUND' ? 'customer' : 'agent', text: m.body })), context, language: a.ai.defaultLanguage, customerLanguage: lang?.name, agentName: user.name.split(' ')[0] });
+  if (!res.ok) return { ok: false as const, reason: res.reason };
+  const replies = res.data.replies.filter((r) => inScript(r.text, lang));
+  if (!replies.length) return { ok: false as const, reason: `The AI did not answer in the customer's language (${lang?.name}) – please try again` };
+  return { ok: true as const, channel: lastIn.channel, ...res.data, replies, model: res.model };
 }

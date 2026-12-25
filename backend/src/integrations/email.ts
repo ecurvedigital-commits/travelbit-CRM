@@ -40,8 +40,8 @@ export async function verifySmtp(provider: 'smtp' | 'gmail' = 'smtp'): Promise<{
 const addressOf = (s?: string) => (s?.match(/[^<\s"]+@[^>\s"]+/)?.[0] ?? '').toLowerCase();
 
 /**
- * The account every email goes out from (customers, suppliers, reports): the mailbox that belongs to the company's
- * official address (Settings → Company → email) or to any info@ address. Without one it is account 1, then 2.
+ * The account every email goes out from (customers, suppliers, reports): always the info@ mailbox when there is one,
+ * whatever Settings → Company says. Without one: the company's address, then account 1, then 2.
  */
 export async function officialEmailAccount(): Promise<{ account: EmailAccount; address: string; connected: boolean } | null> {
   const official = addressOf((await getSetting('company')).email);
@@ -51,10 +51,11 @@ export async function officialEmailAccount(): Promise<{ account: EmailAccount; a
     if (c) saved.push({ account, user: addressOf(c.config.user), from: addressOf(c.config.from), connected: c.status === 'CONNECTED' });
   }
   const matches = (test: (address: string) => boolean) => saved.find((s) => test(s.user)) ?? saved.find((s) => test(s.from));
-  const pick = matches((x) => !!official && x === official) ?? matches((x) => x.startsWith('info@')) ?? saved.find((s) => s.connected) ?? saved[0];
+  const isInfo = (x: string) => x.startsWith('info@');
+  const pick = matches((x) => isInfo(x) && x === official) ?? matches(isInfo) ?? matches((x) => !!official && x === official) ?? saved.find((s) => s.connected) ?? saved[0];
   if (!pick) return null;
-  const isOfficial = (x: string) => x === official || x.startsWith('info@');
-  return { account: pick.account, address: isOfficial(pick.user) ? pick.user : pick.from || pick.user, connected: pick.connected };
+  const address = [pick.user, pick.from].find(isInfo) ?? (pick.user === official ? pick.user : pick.from || pick.user);
+  return { account: pick.account, address, connected: pick.connected };
 }
 
 export function deriveImapHost(smtpHost: string): string {

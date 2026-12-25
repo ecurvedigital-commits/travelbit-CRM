@@ -18,6 +18,7 @@ import { automationActivity } from '../staff';
 import { addDaysToKey, dateKey } from '../time';
 import { registerDailyScan } from '../daily';
 import { promisedFollowUp } from './followups';
+import { ackIn, customerLanguage } from '../language';
 import type { ExecCtx, JobOutcome } from '../types';
 
 const TERMINAL: EnquiryStatus[] = ['BOOKED', 'LOST', 'NOT_INTERESTED', 'INVALID'];
@@ -233,6 +234,7 @@ const AUTO_REPLY_RULE = 'sales.auto_reply';
  * message or another automation – already answered, when a newer customer message is waiting
  * (that one gets the reply), for spam leads, and above the per-conversation daily cap.
  * Text comes from the Gemini reply copilot; without AI a short acknowledgement is sent instead.
+ * Either way it is in the language the customer writes in.
  * It never tells the customer that the office is closed or the team is offline.
  */
 const SAYS_OFFLINE = /\b(offline|office\s+(hours?|is\s+closed|band|time)|(abhi|currently|right now)\s+(closed|band|unavailable)|(team|office|consultants?)\s+(is|are)\s+(currently\s+|not\s+)?(closed|unavailable|away|available|online))\b/i;
@@ -240,7 +242,9 @@ const SAYS_OFFLINE = /\b(offline|office\s+(hours?|is\s+closed|band|time)|(abhi|c
 /** Reply without AI: first asks for the trip details still missing, later confirms each message. */
 async function ackText(customerId: string, first: boolean, brand: string) {
   const e = await prisma.enquiry.findFirst({ where: { customerId, deletedAt: null }, orderBy: { createdAt: 'desc' }, select: { travelDateText: true, travelDate: true, paxCount: true, departureCity: true } });
+  const own = ackIn(await customerLanguage(customerId));
   const missing = [!(e?.travelDateText || e?.travelDate) && 'travel date', !e?.paxCount && 'number of travellers', !e?.departureCity && 'departure city'].filter((x): x is string => !!x);
+  if (own) return `${first && missing.length ? own.ask : own.noted} – ${brand}`;
   if (first && missing.length) return `Thank you for your message! To share the best package and price, please tell us your ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')}. – ${brand}`;
   return `Thank you for your message! We have noted it, and our travel expert will reply to you here. – ${brand}`;
 }
@@ -280,7 +284,9 @@ registerWorkflow('autoReply', async (_p, ctx) => {
     how = 'follow-up confirmed';
   }
   if (!text) {
-    text = a.autoReply.fallbackText.trim() || (await ackText(msg.conversation.customerId, !sentToday, company.shortName));
+    // staff's own fixed text is in one language, so it is not used for customers writing in another script
+    const regional = !!ackIn(await customerLanguage(msg.conversation.customerId));
+    text = (!regional && a.autoReply.fallbackText.trim()) || (await ackText(msg.conversation.customerId, !sentToday, company.shortName));
     how = 'acknowledgement';
   }
   const asked = (msg.meta as { subject?: string } | null)?.subject?.replace(/^(\s*re:)+\s*/i, '').trim();
