@@ -96,7 +96,7 @@ export default function Enquiries() {
   const items: any[] = data?.items ?? [];
   const allChecked = items.length > 0 && items.every((i) => selected.includes(i.id));
   const activeFilters = FILTER_KEYS.filter((k) => k !== 'q' && k !== 'status' && filters[k]);
-  const totalOpen = data ? Object.values<number>(data.statusCounts).reduce((s, n) => s + n, 0) : undefined;
+  const totalOpen = data ? Object.entries<number>(data.statusCounts).reduce((s, [k, n]) => (k === 'INVALID' ? s : s + n), 0) : undefined;
 
   const exportAs = (format: 'csv' | 'xlsx') => openFile(`/enquiries${qs({ ...filters, format })}`, true).catch(toast.error);
 

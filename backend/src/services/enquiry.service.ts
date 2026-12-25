@@ -203,7 +203,7 @@ async function onNewEnquiry(enquiryId: string, inbound?: InboundHint) {
 export async function createEnquiryFromSubmission(
   sub: NormalisedSubmission,
   attribution: Attribution,
-  opts: { consent?: boolean; rawPayload?: Record<string, unknown>; sourceOverride?: EnquirySource; createdById?: string } = {},
+  opts: { consent?: boolean; rawPayload?: Record<string, unknown>; sourceOverride?: EnquirySource; createdById?: string; /** when it was really sent, if known */ receivedAt?: Date; /** imported later: no welcome message or alert */ silent?: boolean } = {},
 ): Promise<CreateEnquiryResult> {
   const phone = normalizePhone(sub.phoneRaw);
   if (!phone && !sub.email) throw badRequest('A valid 10-digit mobile number or email is required');
@@ -271,6 +271,7 @@ export async function createEnquiryFromSubmission(
     const enquiry = await tx.enquiry.create({
       data: {
         code,
+        ...(opts.receivedAt ? { createdAt: opts.receivedAt } : {}),
         customerId: customer.id,
         source: opts.sourceOverride ?? deriveSource(attribution),
         formId: sub.formKey,
@@ -302,7 +303,8 @@ export async function createEnquiryFromSubmission(
     return { enquiryId: enquiry.id, code, merged: false, customerId: customer.id, assignedToId };
   });
 
-  if (!result.merged) await onNewEnquiry(result.enquiryId).catch((e) => logger.error(e, 'onNewEnquiry failed'));
+  if (opts.silent) emitToStaff('inbox:message', {}); // refreshes open screens only
+  else if (!result.merged) await onNewEnquiry(result.enquiryId).catch((e) => logger.error(e, 'onNewEnquiry failed'));
   else if (result.assignedToId) {
     await notify(result.assignedToId, {
       type: 'ENQUIRY_REPEAT',
@@ -458,7 +460,8 @@ export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', se
  * (live customers only); a lead is opened only when they have no open enquiry, and goes
  * through the same assignment and notifications as every other channel.
  */
-export async function handleInboundEmail(fromEmail: string, name: string | undefined, subject: string, text: string): Promise<InboundResult<Customer> | null> {
+export async function handleInboundEmail(fromEmail: string, name: string | undefined, subject: string, text: string, opts: { /** carries a mass-mailing footer */ bulk?: boolean } = {}): Promise<InboundResult<Customer> | null> {
+  const verify = async () => (opts.bulk ? { valid: false } : verifyPotentialLead({ channel: 'EMAIL', senderName: name, email: fromEmail, subject, text }));
   const byEmail = { email: { equals: fromEmail, mode: 'insensitive' as const } };
   let customer =
     (await prisma.customer.findFirst({ where: { ...byEmail, deletedAt: null }, orderBy: { createdAt: 'asc' } })) ??
@@ -466,21 +469,26 @@ export async function handleInboundEmail(fromEmail: string, name: string | undef
   if (customer?.deletedAt) customer = await prisma.customer.update({ where: { id: customer.id }, data: { deletedAt: null } });
   let created = false;
   if (!customer) {
-    const check = await verifyPotentialLead({ channel: 'EMAIL', senderName: name, email: fromEmail, subject, text });
-    if (!check.valid) return null;
+    if (!(await verify()).valid) return null;
     customer = await prisma.customer.create({ data: { name: name || fromEmail.split('@')[0], email: fromEmail, tags: ['email'] } });
     created = true;
   }
-  await touchInbound(customer.id);
   const open = await prisma.enquiry.findFirst({
     where: { customerId: customer.id, status: { in: [...OPEN_STATUSES] }, deletedAt: null },
     orderBy: { createdAt: 'desc' },
   });
-  if (open) return { customer, enquiryId: open.id, createdEnquiry: false };
-  if (!created) {
-    const check = await verifyPotentialLead({ channel: 'EMAIL', senderName: name, email: fromEmail, subject, text });
-    if (!check.valid) return { customer, enquiryId: null, createdEnquiry: false }; // a known customer's mail is always shown
+  if (open) {
+    await touchInbound(customer.id);
+    return { customer, enquiryId: open.id, createdEnquiry: false };
   }
+  if (!created) {
+    if (!(await verify()).valid) {
+      // a real customer's mail is always kept; more mail from a sender already marked Invalid is not
+      const [invalid, all] = await Promise.all([prisma.enquiry.count({ where: { customerId: customer.id, status: 'INVALID' } }), prisma.enquiry.count({ where: { customerId: customer.id } })]);
+      return all > 0 && invalid === all ? null : { customer, enquiryId: null, createdEnquiry: false };
+    }
+  }
+  await touchInbound(customer.id);
   return createChatEnquiry(customer, created, `${subject}\n\n${text}`.trim(), { source: 'EMAIL', formName: 'Email', via: 'email', channel: 'EMAIL' });
 }
 

@@ -5,6 +5,7 @@
  * - Incremental: remembers the last IMAP UID per account, so each mail is read once.
  * - Only real people become leads. Newsletters, OTPs, bank alerts, no-reply senders,
  *   bounces, staff and suppliers are skipped.
+ * - Enquiry mails our own websites and landing pages send to us become leads of the customer in them.
  */
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
@@ -13,11 +14,15 @@ import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { storableHtml } from '../lib/emailHtml';
 import { getCredentials } from './registry';
-import { deriveImapHost } from './email';
+import { deriveImapHost, officialEmailAccount } from './email';
+import { isBulkMail } from './leadVerifier';
+import { reviewOldEmailLeads } from './emailLeadReview';
+import { isOwnSender, parseWebsiteLead, websiteLeadRef, type WebsiteLead } from './websiteLeadMail';
 import { getConversation } from '../services/messaging.service';
-import { handleInboundEmail } from '../services/enquiry.service';
+import { createEnquiryFromSubmission, handleInboundEmail } from '../services/enquiry.service';
 import { onInboundMessage } from '../services/automation';
 import { emitToStaff } from '../lib/socket';
+import { normalizePhone } from '../lib/phone';
 
 interface SmtpConfig {
   host: string;
@@ -35,7 +40,7 @@ const HTML_BACKFILL = 25;
 const AUTOMATED_SENDER =
   /^(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|security|digest|newsletter|news|updates?|info-noreply|marketing|promotions?|offers?|billing|invoice|statements?|support-noreply|accounts?-noreply)([+._-].*)?@/i;
 const AUTOMATED_DOMAIN =
-  /@([a-z0-9-]+\.)*(facebookmail\.com|instagram\.com|linkedin\.com|google\.com|accounts\.google\.com|youtube\.com|amazonses\.com|sendgrid\.net|mailchimp\.com|mcsv\.net|hubspot(email)?\.(com|net)|zoho(mail)?\.com|razorpay\.com|paytm\.com|phonepe\.com|hostinger\.com|github\.com|supabase\.(io|com)|meta\.com|quora\.com|twitter\.com|x\.com)$/i;
+  /@([a-z0-9-]+\.)*(facebookmail\.com|instagram\.com|linkedin\.com|google\.com|accounts\.google\.com|youtube\.com|amazonses\.com|sendgrid\.net|mailchimp\.com|mcsv\.net|hubspot(email)?\.(com|net)|zoho(mail)?\.com|razorpay\.com|paytm\.com|phonepe\.com|hostinger\.com|github\.com|supabase\.(io|com)|meta\.com|quora\.com|makemytrip\.com|goibibo\.com|cleartrip\.com|angelone\.in|angelbroking\.com|twitter\.com|x\.com)$/i;
 
 /** Why a mail is not a customer enquiry, or null when it looks like a real person writing. */
 export function skipReason(mail: Pick<ParsedMail, 'headers' | 'subject'>, from: string): string | null {
@@ -135,6 +140,7 @@ export async function syncImapEmails(account: Account): Promise<EmailSyncResult>
     try {
       const box = client.mailbox && typeof client.mailbox === 'object' ? client.mailbox : null;
       if (!box || !box.exists) return res;
+      await importEarlierWebsiteLeads(client, account, internal, res).catch((err) => logger.warn({ err, account }, 'earlier website leads could not be read'));
       await backfillHtml(client, account).catch((err) => logger.warn({ err, account }, 'email formatting backfill failed'));
       const uidValidity = String(box.uidValidity);
       const cursor = await readCursor(account);
@@ -177,6 +183,66 @@ export async function syncImapEmails(account: Account): Promise<EmailSyncResult>
   return res;
 }
 
+const WEBSITE_LEAD_DAYS = 30;
+
+/** Once per mailbox: website enquiries of the last 30 days that were skipped before the CRM could read them. */
+async function importEarlierWebsiteLeads(client: ImapFlow, account: Account, internal: Set<string>, res: EmailSyncResult) {
+  const key = `websiteLeadImport:${account}`;
+  if (await prisma.setting.findUnique({ where: { key } })) return;
+  const uids = await client.search({ subject: 'TBH-', since: new Date(Date.now() - WEBSITE_LEAD_DAYS * 86_400_000) }, { uid: true });
+  for (const uid of Array.isArray(uids) ? uids : []) {
+    const msg = await client.fetchOne(String(uid), { source: true }, { uid: true });
+    if (!msg || !msg.source) continue;
+    try {
+      const mail = await simpleParser(msg.source);
+      const from = mail.from?.value?.[0]?.address?.trim().toLowerCase();
+      const lead = from && isOwnSender(from, internal) ? parseWebsiteLead(mail.subject, mail.html) : null;
+      if (lead && (await importWebsiteLead(lead, mail)) === 'lead') {
+        res.imported++;
+        res.newLeads++;
+      }
+    } catch (err) {
+      logger.warn({ err, account, uid }, 'earlier website lead not imported');
+    }
+  }
+  await prisma.setting.create({ data: { key, value: { at: new Date().toISOString() } } });
+}
+
+/** Opens (or adds to) the lead of the customer named in a website enquiry mail and shows the mail in their chat. */
+async function importWebsiteLead(lead: WebsiteLead, mail: ParsedMail): Promise<'skipped' | 'message' | 'lead'> {
+  const externalId = `website-lead:${lead.ref}`; // the same enquiry can reach both mailboxes
+  if (await prisma.message.findUnique({ where: { externalId }, select: { id: true } })) return 'skipped';
+  const receivedAt = mail.date && !Number.isNaN(mail.date.getTime()) && mail.date <= new Date() ? mail.date : new Date();
+  const old = Date.now() - receivedAt.getTime() > 3_600_000;
+  const phone = normalizePhone(lead.sub.phoneRaw);
+  if (old) {
+    // entered by hand or received another way in the meantime
+    const who = [...(phone ? [{ phone }] : []), ...(lead.sub.email ? [{ email: lead.sub.email }] : [])];
+    if (who.length && (await prisma.enquiry.count({ where: { customer: { OR: who }, createdAt: { gte: new Date(receivedAt.getTime() - 600_000) } } }))) return 'skipped';
+  }
+  const out = await createEnquiryFromSubmission(lead.sub, {}, { rawPayload: lead.payload, sourceOverride: lead.source, receivedAt, silent: old });
+  if (!out.customerId) return 'skipped';
+  const account = (await officialEmailAccount())?.account ?? 'smtp';
+  const conv = await getConversation(out.customerId, 'EMAIL', lead.sub.email, account);
+  const html = storableHtml(mail.html);
+  await prisma.message.create({
+    data: {
+      conversationId: conv.id,
+      direction: 'INBOUND',
+      channel: 'EMAIL',
+      body: lead.text,
+      status: 'RECEIVED',
+      externalId,
+      createdAt: receivedAt,
+      meta: { subject: `${lead.sub.packageInterest ?? 'Tour'} enquiry – TravelBit Holidays`, from: lead.sub.email ?? mail.from?.value?.[0]?.address, account, synced: true, websiteLead: lead.ref, ...(html ? { html: true } : {}) },
+      html: { create: { html } },
+    },
+  });
+  await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 }, ...(receivedAt > conv.lastMessageAt || conv.createdAt > receivedAt ? { lastMessageAt: receivedAt } : {}) } });
+  emitToStaff('inbox:message', { conversationId: conv.id });
+  return out.merged ? 'message' : 'lead';
+}
+
 /** Emails imported before formatting was kept: fetch them once more, a few per run, newest first. */
 async function backfillHtml(client: ImapFlow, account: Account) {
   const rows = await prisma.message.findMany({
@@ -199,7 +265,13 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
   if (!source) return 'skipped';
   const mail = await simpleParser(source);
   const fromAddr = mail.from?.value?.[0]?.address?.trim().toLowerCase();
-  if (!fromAddr || internal.has(fromAddr)) return 'skipped';
+  if (!fromAddr) return 'skipped';
+  if (websiteLeadRef(mail.subject) && isOwnSender(fromAddr, internal)) {
+    const lead = parseWebsiteLead(mail.subject, mail.html);
+    if (lead) return importWebsiteLead(lead, mail);
+    logger.warn({ account, uid }, 'website enquiry mail without readable contact details');
+  }
+  if (internal.has(fromAddr)) return 'skipped';
   if (skipReason(mail, fromAddr)) return 'skipped';
 
   const extId = mail.messageId?.trim() || `imap:${account}:${uid}`;
@@ -211,7 +283,7 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
   const html = storableHtml(mail.html);
   const createdAt = mail.date && !Number.isNaN(mail.date.getTime()) && mail.date <= new Date() ? mail.date : new Date();
 
-  const res = await handleInboundEmail(fromAddr, fromName, subject, text);
+  const res = await handleInboundEmail(fromAddr, fromName, subject, text, { bulk: isBulkMail(text, html) });
   if (!res) return 'skipped';
   const { customer, createdEnquiry } = res;
   const conv = await getConversation(customer.id, 'EMAIL', fromAddr, account);
@@ -241,6 +313,7 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
 
 /** Scheduler entry point: sync every connected email account; never throws. */
 export async function pollEmailInboxes() {
+  await reviewOldEmailLeads().catch((err) => logger.warn({ err }, 'review of old email leads failed'));
   for (const account of ['smtp', 'gmail'] as const) {
     const creds = await getCredentials<SmtpConfig>(account).catch(() => null);
     if (creds?.status !== 'CONNECTED' || !creds.config?.host || !creds.config.user || !creds.config.pass) continue;

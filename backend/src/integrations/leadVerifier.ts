@@ -36,6 +36,13 @@ const SOCIAL_SPAM =
   /\b(like\s*(?:and\s*)?comment|comment\s*(?:and\s*)?share|follow\s*(?:me|back|for\s*follow)|f4f|l4l|collab(?:oration)?|paid\s*(?:promo|promotion|partnership)|shoutout|dm\s*for\s*(?:promo|collab)|link\s*in\s*bio|earn\s*money|work\s*from\s*home|crypto|forex|loan|seo\s*service|web\s*(?:design|development)|digital\s*marketing)\b/i;
 const B2B_VENDOR =
   /\b(b2b\s*(?:rates?|partner|offer|package)|dmc\s*(?:rates?|partner)|agent\s*rates?|special\s*b2b|travel\s*partner|hotelier\s*partnership|seo\s*proposal|backlinks?)\b/i;
+/** Footers that only mass mailings have. A person asking for a trip never writes these, however much travel is mentioned. */
+const BULK_FOOTER =
+  /(\bunsubscribe\b|view (this |the )?(e-?mail |message |newsletter )?(in|on) (your |a |the )?(web )?browser|(manage|update) (your |e-?mail )*preferences|this (message|e-?mail|newsletter) was sent to|you('re| are) receiving this (e-?mail|message|newsletter)|opt[- ]out of)/i;
+export const isBulkMail = (text: string, html?: string | null) => BULK_FOOTER.test(text) || (!!html && BULK_FOOTER.test(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')));
+/** Hotels, DMCs and agents selling to us. */
+const SELLER =
+  /\b(dear\s+(valued\s+)?(travel\s+)?(partners?|agents?|trade\s+partners?)|rack\s*rates?|(net|contracted|agent|trade)\s+rates?|commission(able)?\s+(rates?|to\s+agents?)|fam\s+trip|(sensex|nifty)|auction\s+propert(y|ies)|your\s+(travel\s+)?website\s+(is\s+)?(outdated|ranking|design))\b/i;
 const TRAVEL_INTENT =
   /\b(tour|package|packages|yatra|char\s*dham|chardham|kedarnath|badrinath|gangotri|yamunotri|hemkund|kashmir|manali|shimla|ladakh|leh|uttarakhand|nainital|mussoorie|corbett|auli|rishikesh|haridwar|goa|kerala|rajasthan|jaipur|udaipur|andaman|bali|dubai|thailand|singapore|maldives|europe|nepal|bhutan|ayodhya|varanasi|honeymoon|family\s*trip|group\s*tour|holiday|vacation|itinerary|hotel|resort|cab|taxi|tempo|traveller|helicopter|heli|darshan|quote|quotation|price|cost|budget|pax|adults|children|nights|days|ex[-\s]?delhi|ex[-\s]?haridwar|booking|book\s*now|travel\s*date|trip|visit)\b/i;
 const ENQUIRY_PHRASE =
@@ -58,7 +65,8 @@ export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
     return { valid: false, reason: 'Marketing/notification email without travel intent', via: 'builtin', spam: true };
   }
   if (input.channel === 'EMAIL') {
-    if (B2B_VENDOR.test(combined)) {
+    if (isBulkMail(combined)) return { valid: false, reason: 'Promotional / bulk email', via: 'builtin', spam: true };
+    if (B2B_VENDOR.test(combined) || SELLER.test(combined)) {
       return { valid: false, reason: 'B2B / vendor promotional email', via: 'builtin' };
     }
     if (!travel) {
@@ -80,6 +88,7 @@ async function verifyWithGemini(input: LeadCheckInput): Promise<LeadCheckResult 
   const prompt = [
     'You are a strict lead-qualification filter for TravelBit Holidays, an Indian travel agency selling domestic & international tour packages, Char Dham/Kedarnath yatras, hotels, and cabs.',
     'Decide if this inbound message is a genuine potential travel customer enquiry (valid: true) OR spam, promo, engagement-bait ("like comment share"), B2B vendor pitch, OTP/newsletter, or unrelated casual chatter (valid: false).',
+    'Valid only if the sender wants to BUY or ask about a trip for themselves or their group. Hotels, DMCs, agents and software sellers offering rooms, rates, listings or services to us, booking-site notices, feedback requests, finance, property and job mails are NOT valid, even when they name a destination.',
     'The message may be in any language (Hindi, Marathi, Bengali, Gujarati, Tamil …); the language never makes it invalid.',
     'Reply ONLY with JSON: {"valid": boolean, "reason": "short 3-8 word reason"}',
     '',
@@ -102,7 +111,7 @@ export async function verifyPotentialLead(input: LeadCheckInput): Promise<LeadCh
   const text = (input.text || '').trim();
   const combined = `${input.subject || ''}\n${text}`;
   // Fast deterministic block for obvious automated/reel/spam noise before calling any external AI/webhook.
-  if ((email && JUNK_SENDER.test(email)) || SOCIAL_SPAM.test(combined) || /^\[(ig_reel|story_mention|sticker|like|share|thumbs_up|attachment|message)\]$/i.test(text)) {
+  if ((input.channel === 'EMAIL' && isBulkMail(combined)) || (email && JUNK_SENDER.test(email)) || SOCIAL_SPAM.test(combined) || /^\[(ig_reel|story_mention|sticker|like|share|thumbs_up|attachment|message)\]$/i.test(text)) {
     return builtinLeadFilter(input);
   }
 

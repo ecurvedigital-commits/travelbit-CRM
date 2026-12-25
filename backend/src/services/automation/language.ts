@@ -80,8 +80,9 @@ function namedLanguage(name?: string | null): CustomerLanguage | null {
 
 /** The language of the customer's latest telling message, then of their enquiry form, then the one saved on the customer. */
 export async function customerLanguage(customerId: string): Promise<CustomerLanguage | null> {
-  const inbound = await prisma.message.findMany({ where: { direction: 'INBOUND', conversation: { customerId } }, orderBy: { createdAt: 'desc' }, take: 8, select: { body: true } });
+  const inbound = await prisma.message.findMany({ where: { direction: 'INBOUND', conversation: { customerId } }, orderBy: { createdAt: 'desc' }, take: 8, select: { body: true, meta: true } });
   for (const m of inbound) {
+    if ((m.meta as { websiteLead?: string } | null)?.websiteLead) continue; // the website's own English mail
     const l = detectLanguage(m.body);
     if (l) return l;
   }

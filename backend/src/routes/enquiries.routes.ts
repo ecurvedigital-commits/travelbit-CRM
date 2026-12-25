@@ -77,6 +77,7 @@ function buildWhere(req: import('express').Request, q: z.infer<typeof listQuery>
     });
   }
   if (q.status) and.push({ status: { in: q.status as never } });
+  else if (!q.q) and.push({ status: { not: 'INVALID' } }); // spam and wrong numbers only under their own status or in a search
   if (q.source) and.push({ source: { in: q.source as never } });
   if (q.formId) and.push({ formId: { in: q.formId } });
   if (q.destinationId) and.push({ destinationId: { in: q.destinationId } });

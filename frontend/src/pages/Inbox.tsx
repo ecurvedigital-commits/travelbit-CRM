@@ -51,12 +51,14 @@ function Workspace({ customerId }: { customerId?: string }) {
   const [q, setQ] = useState('');
   const query = useDeferredValue(q.trim());
   const [unread, setUnread] = useState(false);
+  const [showOther, setShowOther] = useState(false);
   const [pickedAccount, setAccountFilter] = useState<string | null>(null);
   const [phoneModal, setPhoneModal] = useState(false);
   const [importModal, setImportModal] = useState(false);
 
   useEffect(() => {
     setAccountFilter(null);
+    setShowOther(false);
   }, [tab.key]);
 
   const status = useQuery<InboxStatus>({ queryKey: ['inbox', 'status'], queryFn: () => api.get('/inbox/status'), staleTime: 60_000 });
@@ -64,8 +66,8 @@ function Workspace({ customerId }: { customerId?: string }) {
   const accountFilter = pickedAccount ?? (tab.key === 'gmail' ? (status.data?.emailFrom?.key ?? '') : '');
   const isOn = (k?: StatusKey) => !!k && status.data?.[k]?.status === 'CONNECTED';
   const contacts = useQuery<any>({
-    queryKey: ['inbox', 'contacts', tab.key, query, unread, accountFilter],
-    queryFn: () => api.get(`/inbox/contacts${qs({ tab: tab.key, q: query, unread: unread ? 'true' : '', account: accountFilter })}`),
+    queryKey: ['inbox', 'contacts', tab.key, query, unread, accountFilter, showOther],
+    queryFn: () => api.get(`/inbox/contacts${qs({ tab: tab.key, q: query, unread: unread ? 'true' : '', account: accountFilter, show: showOther ? 'other' : '' })}`),
     refetchInterval: 10_000,
     placeholderData: (p: any) => p,
   });
@@ -169,6 +171,11 @@ function Workspace({ customerId }: { customerId?: string }) {
                 Unread only
               </button>
             </div>
+            {(showOther || !!contacts.data?.others) && (
+              <button className="w-full rounded-lg bg-slate-50 px-3 py-1.5 text-left text-xs font-semibold text-ink-muted hover:bg-mint-soft" onClick={() => setShowOther((v) => !v)}>
+                {showOther ? '← Back to genuine leads' : `Other messages, not leads (${contacts.data.others})`}
+              </button>
+            )}
           </div>
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
             <ErrorBox error={contacts.error} />

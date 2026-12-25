@@ -71,6 +71,31 @@ r.get(
   }),
 );
 
+/**
+ * Genuine leads and customers: an enquiry not marked Invalid, a booking, or a chat someone of ours really took part in.
+ * Everyone else (a stranger's plain "Hi", promotions) is kept under "Other messages".
+ */
+const ENQUIRY: Prisma.EnquiryWhereInput = { deletedAt: null, isStub: false };
+const GENUINE: Prisma.CustomerWhereInput = {
+  OR: [
+    { enquiries: { some: { ...ENQUIRY, status: { not: 'INVALID' } } } },
+    { bookings: { some: {} } },
+    {
+      enquiries: { none: ENQUIRY },
+      conversations: {
+        some: {
+          messages: {
+            some: {
+              direction: 'OUTBOUND',
+              OR: [{ sentById: { not: null } }, ...['history', 'imported'].map((k) => ({ meta: { path: [k], equals: true } })), { meta: { path: ['sentFrom'], equals: 'whatsapp_business_app' } }, { meta: { path: ['via'], equals: 'meta_app' } }],
+            },
+          },
+        },
+      },
+    },
+  ],
+};
+
 r.get(
   '/conversations',
   ah(async (req, res) => {
@@ -84,7 +109,7 @@ r.get(
       orderBy: { lastMessageAt: 'desc' },
       take: 200,
     });
-    const unread = await prisma.conversation.aggregate({ where: { customer: customerScope(req), unreadCount: { gt: 0 } }, _sum: { unreadCount: true } });
+    const unread = await prisma.conversation.aggregate({ where: { customer: { AND: [customerScope(req), GENUINE] }, unreadCount: { gt: 0 } }, _sum: { unreadCount: true } });
     res.json({ items, unreadTotal: unread._sum.unreadCount ?? 0 });
   }),
 );
@@ -170,6 +195,11 @@ r.get(
       and.push({ conversations: { some: { account: acct } } });
     }
 
+    // the phone tab is the address book: everyone with a number
+    const split = tabKey !== 'phone';
+    const others = split ? await prisma.customer.count({ where: { AND: [...and, { NOT: GENUINE }] } }) : 0;
+    if (split) and.push(req.query.show === 'other' ? { NOT: GENUINE } : GENUINE);
+
     const rows = await prisma.customer.findMany({
       where: { AND: and },
       select: {
@@ -211,7 +241,7 @@ r.get(
       })
       .sort((a, b) => (b.lastActivityAt?.getTime() ?? 0) - (a.lastActivityAt?.getTime() ?? 0))
       .slice(0, 200);
-    res.json({ tab: tabKey, items });
+    res.json({ tab: tabKey, items, others });
   }),
 );
 
