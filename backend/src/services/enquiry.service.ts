@@ -1,4 +1,4 @@
-import type { EnquirySource, EnquiryStatus, LostReason, Prisma } from '@prisma/client';
+import type { Customer, EnquirySource, EnquiryStatus, LostReason, Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { nextEnquiryCode } from '../lib/codes';
 import { normalizePhone } from '../lib/phone';
@@ -12,7 +12,7 @@ import { logger } from '../lib/logger';
 import { OPEN_STATUSES, pickAssignee } from './assignment.service';
 import type { NormalisedSubmission } from './formMapping';
 import { sendWhatsAppText } from '../integrations/whatsapp';
-import { verifyPotentialLead } from '../integrations/leadVerifier';
+import { builtinLeadFilter, verifyPotentialLead, type LeadCheckInput } from '../integrations/leadVerifier';
 import { emitAutomationEvent } from './automation';
 
 export interface Attribution {
@@ -346,12 +346,23 @@ export async function createWhatsAppClickStub(sub: NormalisedSubmission, attribu
  * Inbound WhatsApp message: match to a recent click stub (pre-filled text names the
  * package), else to an open enquiry, else create a new WhatsApp enquiry.
  */
-export async function handleInboundWhatsApp(phoneE164: string, profileName: string | undefined, text: string) {
+type InboundResult<C> = { customer: C; /** null: shown and answered in Chat, but not (yet) a lead */ enquiryId: string | null; createdEnquiry: boolean };
+
+/**
+ * What to do with a chat message: 'lead' opens an enquiry, 'chat' only shows it (e.g. a plain "Hi"),
+ * 'drop' ignores certain spam from a stranger. Someone with an earlier enquiry is always a lead.
+ */
+async function triageChat(input: LeadCheckInput, existingCustomerId?: string): Promise<'lead' | 'chat' | 'drop'> {
+  if (existingCustomerId && (await prisma.enquiry.count({ where: { customerId: existingCustomerId } }))) return 'lead';
+  const check = await verifyPotentialLead(input);
+  if (check.valid) return 'lead';
+  return !existingCustomerId && builtinLeadFilter(input).spam ? 'drop' : 'chat';
+}
+
+export async function handleInboundWhatsApp(phoneE164: string, profileName: string | undefined, text: string): Promise<InboundResult<Customer> | null> {
   const existingCustomer = await prisma.customer.findFirst({ where: { OR: [{ phone: phoneE164 }, { whatsapp: phoneE164 }], deletedAt: null } });
-  if (!existingCustomer) {
-    const check = await verifyPotentialLead({ channel: 'WHATSAPP', senderName: profileName, phone: phoneE164, text });
-    if (!check.valid) return null;
-  }
+  const kind = await triageChat({ channel: 'WHATSAPP', senderName: profileName, phone: phoneE164, text }, existingCustomer?.id);
+  if (kind === 'drop') return null;
   const { customer, created } = await findOrCreateCustomer({ name: profileName || 'WhatsApp contact', phone: phoneE164 });
   await touchInbound(customer.id);
   const open = await prisma.enquiry.findFirst({
@@ -379,6 +390,7 @@ export async function handleInboundWhatsApp(phoneE164: string, profileName: stri
     return { customer, enquiryId: stub.id, createdEnquiry: true };
   }
 
+  if (kind === 'chat') return { customer, enquiryId: null, createdEnquiry: false };
   return createChatEnquiry(customer, created, text, { source: 'WHATSAPP', formName: 'WhatsApp chat', via: 'WhatsApp', channel: 'WHATSAPP' });
 }
 
@@ -418,16 +430,16 @@ async function createChatEnquiry<C extends { id: string }>(
  * conversation), so the same person always lands on the same customer; they have no phone
  * number until staff add one.
  */
-export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', senderId: string, name: string | undefined, text: string) {
+export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', senderId: string, name: string | undefined, text: string): Promise<InboundResult<Customer> | null> {
   const via = channel === 'INSTAGRAM' ? 'Instagram' : 'Facebook Messenger';
   const existing = await prisma.conversation.findFirst({ where: { channel, externalId: senderId }, include: { customer: true }, orderBy: { createdAt: 'asc' } });
   let customer = existing?.customer ?? null;
   let created = false;
   if (customer?.deletedAt) customer = await prisma.customer.update({ where: { id: customer.id }, data: { deletedAt: null } });
   if (customer && name && /^(Instagram|Facebook) contact$/.test(customer.name)) customer = await prisma.customer.update({ where: { id: customer.id }, data: { name } });
+  const kind = await triageChat({ channel, senderName: name, text }, customer?.id);
+  if (kind === 'drop') return null;
   if (!customer) {
-    const check = await verifyPotentialLead({ channel, senderName: name, text });
-    if (!check.valid) return null;
     customer = await prisma.customer.create({ data: { name: name || `${channel === 'INSTAGRAM' ? 'Instagram' : 'Facebook'} contact`, tags: [channel === 'INSTAGRAM' ? 'instagram' : 'facebook'] } });
     created = true;
   }
@@ -437,6 +449,7 @@ export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', se
     orderBy: { createdAt: 'desc' },
   });
   if (open) return { customer, enquiryId: open.id, createdEnquiry: false };
+  if (kind === 'chat') return { customer, enquiryId: null, createdEnquiry: false };
   return createChatEnquiry(customer, created, text, { source: channel === 'INSTAGRAM' ? 'INSTAGRAM' : 'FACEBOOK', formName: channel === 'INSTAGRAM' ? 'Instagram DM' : 'Messenger chat', via, channel });
 }
 
@@ -445,7 +458,7 @@ export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', se
  * (live customers only); a lead is opened only when they have no open enquiry, and goes
  * through the same assignment and notifications as every other channel.
  */
-export async function handleInboundEmail(fromEmail: string, name: string | undefined, subject: string, text: string) {
+export async function handleInboundEmail(fromEmail: string, name: string | undefined, subject: string, text: string): Promise<InboundResult<Customer> | null> {
   const byEmail = { email: { equals: fromEmail, mode: 'insensitive' as const } };
   let customer =
     (await prisma.customer.findFirst({ where: { ...byEmail, deletedAt: null }, orderBy: { createdAt: 'asc' } })) ??
@@ -466,7 +479,7 @@ export async function handleInboundEmail(fromEmail: string, name: string | undef
   if (open) return { customer, enquiryId: open.id, createdEnquiry: false };
   if (!created) {
     const check = await verifyPotentialLead({ channel: 'EMAIL', senderName: name, email: fromEmail, subject, text });
-    if (!check.valid) return null;
+    if (!check.valid) return { customer, enquiryId: null, createdEnquiry: false }; // a known customer's mail is always shown
   }
   return createChatEnquiry(customer, created, `${subject}\n\n${text}`.trim(), { source: 'EMAIL', formName: 'Email', via: 'email', channel: 'EMAIL' });
 }

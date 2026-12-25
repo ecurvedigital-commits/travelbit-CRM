@@ -2,7 +2,7 @@
  * Claude CRM assistant, end-to-end with a scripted Claude transport (no network):
  * reads go through the real API as the user (RBAC + scoping), writes wait for Confirm.
  */
-import { beforeAll, afterAll, describe, it, expect } from 'vitest';
+import { beforeAll, afterAll, describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -213,6 +213,65 @@ describe('Claude CRM assistant', () => {
     expect(res.status).toBe(200);
     expect(res.body.reply).toBe('Hello!');
     expect(await prisma.assistantAction.count({ where: { chatId } })).toBe(0);
+  });
+
+  it('a background turn answers at once, can be followed through /live, and blocks a second message meanwhile', async () => {
+    const chatId = await newChat(T.C1);
+    const send = (body: object) => request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send(body);
+    const live = (t = T.C1) => request(app).get(`/api/assistant/chats/${chatId}/live`).set(auth(t));
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    S.__setAssistantTransport(async (body, opts) => {
+      requests.push(JSON.parse(JSON.stringify(body)));
+      opts?.onText?.('Half ');
+      await gate;
+      opts?.onText?.('done.');
+      return msg([text('Half done.')], 'end_turn');
+    });
+    const started = await send({ text: 'slow one', background: true });
+    expect(started.status).toBe(202);
+    expect(started.body.running).toBe(true);
+    expect((await live()).body).toMatchObject({ running: true, text: 'slow one', reply: 'Half ' });
+    expect((await live(T.SUPER_ADMIN)).status).toBe(404);
+    expect((await send({ text: 'again', background: true })).status).toBe(400);
+    release();
+    await vi.waitFor(async () => expect((await live()).body.running).toBe(false), 5000);
+    const view = await request(app).get(`/api/assistant/chats/${chatId}`).set(auth(T.C1));
+    expect(view.body.items[1].text).toBe('Half done.');
+  });
+
+  it('a turn that fails after sending a message shows its error and tells Claude about the message next time', async () => {
+    const chatId = await newChat(T.C1);
+    script = [
+      () => msg([toolUse('tu_f', 'send_customer_message', { summary: 'Note for Ravi', customerId: E.mine.customerId, channel: 'NOTE', text: 'Sent before failing' })], 'tool_use'),
+      () => msg([], 'refusal'),
+      (body) => {
+        expect(JSON.stringify(body.messages)).toContain('confirmed by the user and done');
+        return msg([text('Already saved.')], 'end_turn');
+      },
+    ];
+    S.__setAssistantTransport(async (body) => script.shift()!(body));
+    const url = `/api/assistant/chats/${chatId}`;
+    expect((await request(app).post(`${url}/messages`).set(auth(T.C1)).send({ text: 'note it', background: true })).status).toBe(202);
+    await vi.waitFor(async () => expect((await request(app).get(`${url}/live`).set(auth(T.C1))).body.error).toMatch(/declined/), 5000);
+    await vi.waitFor(async () => expect((await prisma.assistantAction.findFirstOrThrow({ where: { chatId } })).reported).toBe(false), 5000);
+    expect((await request(app).post(`${url}/messages`).set(auth(T.C1)).send({ text: 'note it' })).status).toBe(200);
+  });
+
+  it('a lead created just after midnight IST counts as that day, and list rows are trimmed', async () => {
+    await prisma.enquiry.update({ where: { id: E.mine.id }, data: { createdAt: new Date('2026-03-10T00:30:00+05:30'), gclid: 'track-me' } });
+    const day = (d: string) => request(app).get(`/api/enquiries?from=${d}&to=${d}`).set(auth(T.C1));
+    expect((await day('2026-03-10')).body.total).toBe(1);
+    expect((await day('2026-03-09')).body.total).toBe(0);
+    const chatId = await newChat(T.C1);
+    S.__setAssistantTransport(async (body) => {
+      const [r] = lastResults(body);
+      if (!r) return msg([toolUse('tu_d', 'list_enquiries', { from: '2026-03-10', to: '2026-03-10' })], 'tool_use');
+      expect(String(r.content)).toContain(E.mine.code);
+      expect(String(r.content)).not.toContain('track-me');
+      return msg([text('One lead.')], 'end_turn');
+    });
+    expect((await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'leads' })).status).toBe(200);
   });
 
   it('reports when no Claude key is configured', async () => {

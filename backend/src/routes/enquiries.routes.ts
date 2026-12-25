@@ -57,6 +57,9 @@ const listQuery = z.object({
   format: z.enum(['csv', 'xlsx']).optional(),
 });
 
+/** A plain date from a filter means that day in India, whatever the server's time zone. */
+const istDayStart = (d: string) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T00:00:00+05:30` : d);
+
 function buildWhere(req: import('express').Request, q: z.infer<typeof listQuery>): Prisma.EnquiryWhereInput {
   const and: Prisma.EnquiryWhereInput[] = [enquiryScope(req)];
   if (q.includeStubs !== 'true') and.push({ isStub: false });
@@ -85,8 +88,8 @@ function buildWhere(req: import('express').Request, q: z.infer<typeof listQuery>
   if (q.budgetMin !== undefined) and.push({ budget: { gte: q.budgetMin } });
   if (q.budgetMax !== undefined) and.push({ budget: { lte: q.budgetMax } });
   if (q.utmCampaign) and.push({ utmCampaign: q.utmCampaign });
-  if (q.from) and.push({ createdAt: { gte: new Date(q.from) } });
-  if (q.to) and.push({ createdAt: { lte: new Date(new Date(q.to).getTime() + 86_399_999) } });
+  if (q.from) and.push({ createdAt: { gte: istDayStart(q.from) } });
+  if (q.to) and.push({ createdAt: { lte: new Date(istDayStart(q.to).getTime() + 86_399_999) } });
   const now = new Date();
   const endOfDay = new Date(now);
   endOfDay.setHours(23, 59, 59, 999);

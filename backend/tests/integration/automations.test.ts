@@ -629,6 +629,28 @@ describe('owner lead report, auto-reply, unsent messages', () => {
     expect(await prisma.automationApproval.count({ where: { entityId: { in: [m1.id, m2.id] } } })).toBe(0);
   });
 
+  it('the off-hours text never says the office is closed', async () => {
+    const t = await prisma.messageTemplate.findMany({ where: { key: { in: ['off_hours_reply', 'off_hours_reply_en'] } } });
+    expect(t).toHaveLength(2);
+    for (const x of t) expect(x.body).not.toMatch(/band|closed|offline|nextOpenTime/i);
+  });
+
+  it('replies are not held back by the daily customer cap, and a failed send does not count as an answer', async () => {
+    const e = await newEnquiry('9811100095');
+    const conv = await prisma.conversation.create({ data: { customerId: e.customerId!, channel: 'WHATSAPP', externalId: '919811100095' } });
+    for (let i = 0; i < 6; i++) await prisma.message.create({ data: { conversationId: conv.id, channel: 'WHATSAPP', direction: 'OUTBOUND', body: `r${i}`, status: 'SENT', createdAt: new Date(Date.now() - 60_000), meta: { automation: true, rule: 'sales.auto_reply' } } });
+    const m = await prisma.message.create({ data: { conversationId: conv.id, channel: 'WHATSAPP', direction: 'INBOUND', body: 'Aur hotel?', status: 'RECEIVED', createdAt: new Date(Date.now() - 5000) } });
+    await prisma.message.create({ data: { conversationId: conv.id, channel: 'WHATSAPP', direction: 'OUTBOUND', body: 'did not go', status: 'NOT_SENT' } });
+    A.onInboundMessage({ customerId: e.customerId!, enquiryId: e.id, messageId: m.id, channel: 'WHATSAPP', text: m.body });
+    await A.drainAutomations();
+    const where = { idempotencyKey: { startsWith: 'rule:sales.auto_reply:' }, entityId: m.id };
+    await prisma.scheduledAction.updateMany({ where, data: { runAt: new Date(Date.now() - 1000) } });
+    await A.drainAutomations();
+    const job = await prisma.scheduledAction.findFirstOrThrow({ where });
+    const run = await prisma.automationRun.findFirstOrThrow({ where: { scheduledActionId: job.id } });
+    expect(run.summary).toMatch(/Auto-reply \(acknowledgement\).*not connected/i); // tried now: not deferred, not "already answered"
+  });
+
   it('no auto-reply when a consultant already answered', async () => {
     const e = await newEnquiry('9811100093');
     const conv = await prisma.conversation.create({ data: { customerId: e.customerId!, channel: 'WHATSAPP', externalId: '919811100093' } });

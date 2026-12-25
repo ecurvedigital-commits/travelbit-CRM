@@ -10,6 +10,7 @@ import { requirePermission } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { chatUpload } from '../middleware/upload';
 import { customerScope } from '../services/scope';
+import { officialEmailAccount } from '../integrations/email';
 import { markFirstResponse, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppToCustomer, logCallOrNote, type ChatAttachment } from '../services/messaging.service';
 import { fetchWhatsAppMedia } from '../integrations/whatsapp';
 import { env } from '../config/env';
@@ -34,7 +35,7 @@ r.use(requirePermission('inbox.use'));
 const noPlaceholders = (t: string) => !/\{\{\s*\w+\s*\}\}/.test(t);
 const MESSAGE = z.string().trim().min(1).max(4000).refine(noPlaceholders, 'Replace the {{placeholders}} in the message before sending');
 
-/** WhatsApp number / email account to send from (optional: defaults to the chat's own line). */
+/** WhatsApp number to send from (optional: defaults to the chat's own line). Customer email always goes from the official account. */
 const ACCOUNT = z.enum(['whatsapp', 'whatsapp2', 'smtp', 'gmail']);
 
 /** Which channels are connected, and the WhatsApp numbers / email accounts staff can send from. */
@@ -45,6 +46,7 @@ r.get(
       (['whatsapp', 'whatsapp2', 'smtp', 'gmail', 'meta_leads', 'instagram'] as const).map((p) => getCredentials<Record<string, string>>(p)),
     );
     const company = await getSetting('company');
+    const official = await officialEmailAccount();
     const on = (c: typeof wa1) => c?.status === 'CONNECTED';
     const st = (c: typeof wa1) => c?.status ?? 'NOT_CONNECTED';
     const whatsappLines = [
@@ -58,7 +60,9 @@ r.get(
     res.json({
       whatsapp: { status: on(wa1) || on(wa2) ? 'CONNECTED' : st(wa1), number: wa1?.config.displayNumber || company.whatsapp },
       whatsappLines,
-      email: { status: on(smtp) || on(gmail) ? 'CONNECTED' : smtp?.status ?? gmail?.status ?? 'NOT_CONNECTED', address: company.email },
+      email: { status: official?.connected ? 'CONNECTED' : st(official?.account === 'gmail' ? gmail : smtp), address: official?.address ?? company.email },
+      /** the only account customer email is sent from */
+      emailFrom: official ? { key: official.account, label: official.address, status: official.connected ? 'CONNECTED' : st(official.account === 'gmail' ? gmail : smtp) } : null,
       emailAccounts,
       gmail: { status: st(gmail) },
       messenger: { status: st(page) },
@@ -112,7 +116,7 @@ r.post(
     if (c.channel === 'EMAIL' && !c.customer.email) throw badRequest('This customer has no email address');
     let result;
     if (c.channel === 'WHATSAPP') result = await sendWhatsAppToCustomer(c.customer, req.body.text, { userId: req.user!.id, templateName: req.body.templateKey, account: req.body.account });
-    else if (c.channel === 'EMAIL') result = await sendEmailToCustomer(c.customer, req.body.subject || 'Re: Your TravelBit Holidays enquiry', req.body.text, { userId: req.user!.id, templateName: req.body.templateKey, account: req.body.account });
+    else if (c.channel === 'EMAIL') result = await sendEmailToCustomer(c.customer, req.body.subject || 'Re: Your TravelBit Holidays enquiry', req.body.text, { userId: req.user!.id, templateName: req.body.templateKey });
     else if (c.channel === 'MESSENGER' || c.channel === 'INSTAGRAM') result = await sendSocialToCustomer(c.customerId, c.channel, req.body.text, { userId: req.user!.id, templateName: req.body.templateKey });
     else if (c.channel === 'CALL') {
       await logCallOrNote(c.customerId, 'CALL', req.body.text, req.user!.id);
@@ -347,7 +351,7 @@ r.post(
       channel === 'WHATSAPP'
         ? await sendWhatsAppToCustomer(customer, text, { userId: req.user!.id, account: parsed.account, attachment })
         : channel === 'EMAIL'
-          ? await sendEmailToCustomer(customer, parsed.subject || 'TravelBit Holidays', text, { userId: req.user!.id, account: parsed.account, chatAttachment: attachment })
+          ? await sendEmailToCustomer(customer, parsed.subject || 'TravelBit Holidays', text, { userId: req.user!.id, chatAttachment: attachment })
           : await sendSocialToCustomer(customer.id, channel, text, { userId: req.user!.id, attachment });
     if (result.sent) await markFirstResponse(customer.id);
     res.json(result);

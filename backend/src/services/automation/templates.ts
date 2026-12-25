@@ -36,7 +36,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'We have received your enquiry – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 {{companyName}} se sampark karne ke liye dhanyavaad. Abhi hamara office band hai; hamare consultant {{nextOpenTime}} ko sabse pehle aapko call karenge. Urgent ho to toll-free {{companyPhone}} par call karein.',
+    body: 'Namaste {{customerName}} 🙏 {{companyName}} se sampark karne ke liye dhanyavaad. Aapki enquiry ({{enquiryCode}}) hamein mil gayi hai. Best package aur price ke liye kripya travel date, kitne log aur departure city bata dijiye. Baat karne ke liye toll-free {{companyPhone}} par call karein.',
   },
   {
     key: 'off_hours_reply_en',
@@ -44,7 +44,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'We have received your enquiry – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 Thank you for contacting {{companyName}}. Our office is closed right now; a consultant will call you first thing at {{nextOpenTime}}. For anything urgent, call our toll-free {{companyPhone}}.',
+    body: 'Namaste {{customerName}} 🙏 Thank you for contacting {{companyName}}. We have received your enquiry ({{enquiryCode}}). To share the best package and price, please tell us your travel date, number of travellers and departure city. To speak to us, call toll-free {{companyPhone}}.',
   },
   {
     key: 'ask_phone',

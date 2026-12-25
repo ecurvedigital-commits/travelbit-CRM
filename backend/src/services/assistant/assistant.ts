@@ -25,6 +25,7 @@ type ToolResult = Anthropic.Beta.BetaToolResultBlockParam;
 export const DEFAULT_MODEL = 'claude-opus-5-6';
 const MAX_STEPS = 12; // model calls per user message
 const MAX_TOKENS = 16_000;
+const TURN_DEADLINE_MS = 5 * 60_000; // no new or ongoing Claude call beyond this, so a stuck turn cannot block the chat
 
 export interface AssistantUser {
   id: string;
@@ -34,11 +35,22 @@ export interface AssistantUser {
 }
 
 /* ───────── client ───────── */
-type CreateFn = (body: Anthropic.Beta.MessageCreateParamsNonStreaming) => Promise<Anthropic.Beta.BetaMessage>;
+interface CreateOptions {
+  onText?: (delta: string) => void;
+  signal?: AbortSignal;
+}
+type CreateFn = (body: Anthropic.Beta.MessageCreateParamsNonStreaming, opts?: CreateOptions) => Promise<Anthropic.Beta.BetaMessage>;
 let testCreate: CreateFn | null = null;
 /** Tests only: replace the Claude API call. */
 export const __setAssistantTransport = (fn: CreateFn | null) => {
   testCreate = fn;
+};
+
+/** Failed attempts are retried by the SDK; log them, or a rate limit just looks like a slow answer. */
+const loggedFetch: typeof fetch = async (url, init) => {
+  const res = await fetch(url, init);
+  if (!res.ok) logger.warn({ status: res.status, requestId: res.headers.get('request-id') }, 'assistant: Claude attempt failed');
+  return res;
 };
 
 export async function assistantConfig(): Promise<{ ok: true; model: string; create: CreateFn } | { ok: false; reason: string }> {
@@ -49,12 +61,20 @@ export async function assistantConfig(): Promise<{ ok: true; model: string; crea
   if (creds?.config.apiKey?.trim()) {
     const connected = await getConnected<{ apiKey?: string }>('claude');
     if (!connected) return { ok: false, reason: 'Claude API key saved but not verified – click Verify in Settings → Integrations → Claude' };
-    client = new Anthropic({ apiKey: connected.apiKey!.trim(), maxRetries: 2 });
+    client = new Anthropic({ apiKey: connected.apiKey!.trim(), maxRetries: 2, fetch: loggedFetch });
   } else if (process.env.ANTHROPIC_API_KEY) {
-    client = new Anthropic({ maxRetries: 2 }); // reads ANTHROPIC_API_KEY from the server environment
+    client = new Anthropic({ maxRetries: 2, fetch: loggedFetch }); // reads ANTHROPIC_API_KEY from the server environment
   }
   if (!client) return { ok: false, reason: 'No Claude API key – add it in Settings → Integrations → Claude' };
-  return { ok: true, model, create: (body) => client!.beta.messages.create(body) };
+  return {
+    ok: true,
+    model,
+    create: (body, opts) => {
+      const stream = client!.beta.messages.stream(body, { signal: opts?.signal });
+      if (opts?.onText) stream.on('text', opts.onText);
+      return stream.finalMessage();
+    },
+  };
 }
 
 /** Request settings shared by every turn: adaptive thinking (default on this model), medium effort,
@@ -146,6 +166,22 @@ export function toDisplay(messages: MessageParam[]): DisplayItem[] {
 /* ───────── turn ───────── */
 const running = new Set<string>();
 
+/** What a chat is doing right now. The panel polls this, so a page refresh or a dropped connection loses nothing. */
+export interface LiveTurn {
+  running: boolean;
+  text: string; // the user's message
+  reply: string; // answer so far
+  tools: string[];
+  error: string | null; // why the last turn failed (kept for a while, history does not have it)
+}
+const live = new Map<string, LiveTurn>();
+const LIVE_ERROR_TTL_MS = 10 * 60_000;
+export const liveTurn = (chatId: string): LiveTurn => live.get(chatId) ?? { running: false, text: '', reply: '', tools: [], error: null };
+
+/** Sent with each user turn, not in SYSTEM_PROMPT: changing the system prompt or the tools would invalidate the
+ *  thinking blocks stored in existing chats. */
+const LIST_STYLE = 'Lists: one short line per record. With more than 10 matches, show the 10 most relevant, give the total and offer the rest, unless the user asked for all of them.';
+
 export interface TurnResult {
   reply: string;
   stopReason: string | null;
@@ -166,29 +202,56 @@ async function pendingReports(chatId: string) {
   };
 }
 
-export async function runTurn(chatId: string, user: AssistantUser, authorization: string, text: string): Promise<TurnResult> {
+export async function runTurn(chatId: string, user: AssistantUser, authorization: string, text: string, onStarted?: () => void): Promise<TurnResult> {
   const chat = await prisma.assistantChat.findFirst({ where: { id: chatId, userId: user.id } });
   if (!chat) throw badRequest('Chat not found');
   if (running.has(chatId)) throw badRequest('The assistant is still answering the previous message');
-  const cfg = await assistantConfig();
-  if (!cfg.ok) throw badRequest(cfg.reason);
   running.add(chatId);
+  const state: LiveTurn = { running: true, text, reply: '', tools: [], error: null };
+  const proposed: TurnResult['actions'] = [];
+  const startedAt = Date.now();
+  const deadline = AbortSignal.timeout(TURN_DEADLINE_MS);
   try {
+    const cfg = await assistantConfig();
+    if (!cfg.ok) throw badRequest(cfg.reason);
+    live.set(chatId, state);
+    onStarted?.();
+    /** One Claude call: streams its text into the live state and logs how long it took. */
+    const ask = async (step: number, msgs: MessageParam[]) => {
+      const before = state.reply;
+      const t0 = Date.now();
+      let firstTextMs: number | null = null;
+      const res = await cfg.create(requestBody(chat.model || cfg.model, system, toolDefs, msgs), {
+        signal: deadline,
+        onText: (delta) => {
+          if (firstTextMs === null) {
+            firstTextMs = Date.now() - t0;
+            if (before) state.reply += '\n\n';
+          }
+          state.reply += delta;
+        },
+      });
+      logger.info(
+        { chatId, step, ms: Date.now() - t0, firstTextMs, stop: res.stop_reason, input: res.usage.input_tokens, cacheRead: res.usage.cache_read_input_tokens, cacheWrite: res.usage.cache_creation_input_tokens, output: res.usage.output_tokens },
+        'assistant: Claude call',
+      );
+      if (res.stop_reason === 'schema_enforcement_failed') state.reply = before; // discarded and asked again
+      return res;
+    };
     const tools = toolsFor(user.permissions);
     const toolDefs = toolDefinitions(tools);
     const system: Anthropic.Beta.BetaTextBlockParam[] = [{ type: 'text', text: SYSTEM_PROMPT }, { type: 'text', text: chat.context }];
     const history = chat.messages as unknown as MessageParam[];
     const reports = await pendingReports(chatId);
-    const note = `<crm-context>\nNow: ${ist(new Date())} IST.${reports.lines.length ? `\n${reports.lines.join('\n')}` : ''}\n</crm-context>`;
+    const note = `<crm-context>\nNow: ${ist(new Date())} IST.\n${LIST_STYLE}${reports.lines.length ? `\n${reports.lines.join('\n')}` : ''}\n</crm-context>`;
     // work on a copy; it is saved only when the turn completes, so a failed turn leaves history untouched
     const messages: MessageParam[] = [...history, { role: 'user', content: [{ type: 'text', text: note }, { type: 'text', text }] }];
-    const proposed: TurnResult['actions'] = [];
     const usage = { input: 0, output: 0 };
     let stopReason: string | null = null;
     let schemaRetries = 0;
 
     for (let step = 0; step < MAX_STEPS; step++) {
-      const res = await cfg.create(requestBody(chat.model || cfg.model, system, toolDefs, messages));
+      const res = await ask(step, messages);
       usage.input += (res.usage.input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0) + (res.usage.cache_creation_input_tokens ?? 0);
       usage.output += res.usage.output_tokens ?? 0;
       stopReason = res.stop_reason;
@@ -208,6 +271,7 @@ export async function runTurn(chatId: string, user: AssistantUser, authorization
       if (res.stop_reason !== 'tool_use') break;
 
       const calls = res.content.filter((b): b is Extract<ContentBlock, { type: 'tool_use' }> => b.type === 'tool_use');
+      state.tools.push(...calls.map((c) => c.name));
       // all results of one assistant turn go back in ONE user message
       const results = await Promise.all(calls.map((c) => runTool(c, tools, { chatId, user, authorization }).then((r) => {
         if (r.action) proposed.push(r.action);
@@ -216,7 +280,7 @@ export async function runTurn(chatId: string, user: AssistantUser, authorization
       messages.push({ role: 'user', content: results });
       if (step === MAX_STEPS - 1) {
         // out of steps: close the turn with a plain answer instead of leaving tool results unanswered
-        const fin = await cfg.create(requestBody(chat.model || cfg.model, system, toolDefs, [...messages, { role: 'user', content: 'Stop using tools now and answer with what you have.' }]));
+        const fin = await ask(step + 1, [...messages, { role: 'user', content: 'Stop using tools now and answer with what you have.' }]);
         usage.input += fin.usage.input_tokens ?? 0;
         usage.output += fin.usage.output_tokens ?? 0;
         if (fin.stop_reason === 'end_turn') {
@@ -244,11 +308,24 @@ export async function runTurn(chatId: string, user: AssistantUser, authorization
       }),
       prisma.assistantAction.updateMany({ where: { id: { in: reports.ids } }, data: { reported: true } }),
     ]);
+    live.delete(chatId);
+    logger.info({ chatId, ms: Date.now() - startedAt, tools: state.tools }, 'assistant: turn done');
     return { reply, stopReason, actions: proposed, usage };
   } catch (e) {
-    // the turn's proposals are dropped with it
-    if (e instanceof Anthropic.APIError) throw new HttpError(502, describeApiError(e));
-    throw e;
+    const err = deadline.aborted ? new HttpError(504, 'This took too long and was stopped – please try again, or ask for less at once') : e instanceof Anthropic.APIError ? new HttpError(502, describeApiError(e)) : e;
+    logger.warn({ chatId, ms: Date.now() - startedAt, tools: state.tools, err: (e as Error).message }, 'assistant: turn failed');
+    if (live.get(chatId) === state) {
+      state.running = false;
+      state.error = err instanceof HttpError ? err.message : 'Something went wrong – please try again';
+      setTimeout(() => live.get(chatId) === state && live.delete(chatId), LIVE_ERROR_TTL_MS).unref();
+    }
+    // The history of this turn is lost, but messages it already sent are not: report them next turn so a retry does not send twice.
+    if (proposed.length) {
+      await prisma.assistantAction
+        .updateMany({ where: { id: { in: proposed.map((a) => a.id) }, status: { not: 'PENDING' } }, data: { reported: false } })
+        .catch((x) => logger.error({ err: x, chatId }, 'assistant: could not flag sent messages'));
+    }
+    throw err;
   } finally {
     running.delete(chatId);
   }
@@ -272,11 +349,14 @@ async function runTool(call: { id: string; name: string; input: unknown }, allow
   const parsed = tool.validate.safeParse(call.input ?? {});
   if (!parsed.success) return err(`Invalid input: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'input'} – ${i.message}`).join('; ')}`);
   const input = parsed.data as Record<string, unknown>;
+  const t0 = Date.now();
   try {
     if (tool.kind === 'read') {
       const r = await internalApi(ctx.authorization, 'GET', tool.request(input).path);
       if (!r.ok) return err(apiError(r.status, r.data));
-      return { result: { type: 'tool_result', tool_use_id: call.id, content: toModelText(r.data) } };
+      const content = toModelText(tool.shape ? tool.shape(r.data) : r.data);
+      logger.info({ chatId: ctx.chatId, tool: call.name, ms: Date.now() - t0, chars: content.length }, 'assistant: lookup');
+      return { result: { type: 'tool_result', tool_use_id: call.id, content } };
     }
     if (tool.direct) return await runDirect(tool, call.id, input, ctx);
     return await propose(tool, call.id, input, ctx);

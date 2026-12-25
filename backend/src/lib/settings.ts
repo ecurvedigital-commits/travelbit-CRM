@@ -94,7 +94,7 @@ export const SETTING_DEFAULTS = {
     wishes: { birthdayEnabled: false, anniversaryEnabled: false, yatraLaunchEnabled: false, yatraNoticeDays: 30, yatraOpenings: [] as { shrine: string; openingDate: string }[] },
     digest: { morningEnabled: true, morningTime: '09:00', eveningEnabled: true, eveningTime: '20:00', recipients: [] as string[], channels: ['EMAIL'] as ('EMAIL' | 'WHATSAPP')[] },
     leadReport: { enabled: true, time: '21:00', emails: [] as string[] },
-    autoReply: { enabled: true, useAi: true, maxPerConversationPerDay: 10, fallbackText: '' },
+    autoReply: { enabled: true, useAi: true, maxPerConversationPerDay: 50, fallbackText: '' },
     ai: { autoExtract: true, autoScore: true, copilotEnabled: true, attachmentParseEnabled: true, defaultLanguage: 'hinglish' as 'hinglish' | 'english', model: 'gemini-2.5-flash' },
   },
 };

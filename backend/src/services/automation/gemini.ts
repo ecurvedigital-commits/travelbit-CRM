@@ -220,6 +220,7 @@ export function suggestInboxReplies(input: { history: { from: 'customer' | 'agen
     `You draft WhatsApp / chat replies for a travel consultant${input.agentName ? ` named ${input.agentName}` : ''} at ${BRAND}.`,
     input.language === 'hinglish' ? 'Write in friendly Hinglish (Hindi in Latin script mixed with English), as Indian travel agents do on WhatsApp.' : 'Write in clear, friendly Indian English.',
     'Give up to 3 alternative replies (tone: friendly / detailed / closing). Keep each under 80 words. Do not promise prices, availability or discounts that are not in the context. Ask for missing details (dates, number of travellers, departure city) when needed.',
+    'Never say or hint that the office is closed, the team is offline or unavailable, or that someone will reply in office hours. Answer the customer directly.',
     'Return JSON {"replies":[{"tone":"","text":""}],"intent":"short","missingInfo":["..."]}.',
     '',
     `Context: ${JSON.stringify(input.context).slice(0, 2500)}`,

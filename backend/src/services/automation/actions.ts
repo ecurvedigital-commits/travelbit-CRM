@@ -50,6 +50,7 @@ export interface SendSpec {
   category: MessageCategory;
   urgent?: boolean;
   respectQuietHours?: boolean;
+  reply?: boolean;
   extraVars?: Record<string, unknown>;
   pdf?: () => Promise<{ buffer: Buffer; filename: string }>;
 }
@@ -69,6 +70,7 @@ export async function sendForCtx(ctx: ExecCtx, spec: SendSpec, loaded?: Loaded):
     category: spec.category,
     urgent: spec.urgent,
     respectQuietHours: spec.respectQuietHours,
+    reply: spec.reply,
     vars,
     pdf: spec.pdf,
     dryRun: ctx.dryRun,

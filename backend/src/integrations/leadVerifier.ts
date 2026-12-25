@@ -22,6 +22,8 @@ export interface LeadCheckResult {
   valid: boolean;
   reason: string;
   via: 'fastapi_n8n' | 'builtin';
+  /** Certain junk (promo, reel share, robot sender). Unclear chat messages are not leads, but are still shown and answered. */
+  spam?: boolean;
 }
 
 const JUNK_SENDER = /(no[-_]?reply|donotreply|mailer-daemon|newsletter|notifications?|alerts?|billing|invoice|receipts?|updates?@|marketing@|promo@|digest@|automated|bounce)/i;
@@ -42,13 +44,13 @@ export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
   const combined = `${subject}\n${text}`;
 
   if (email && JUNK_SENDER.test(email)) {
-    return { valid: false, reason: 'Automated/newsletter sender', via: 'builtin' };
+    return { valid: false, reason: 'Automated/newsletter sender', via: 'builtin', spam: true };
   }
   if (SOCIAL_SPAM.test(combined)) {
-    return { valid: false, reason: 'Spam / promo / engagement-bait message', via: 'builtin' };
+    return { valid: false, reason: 'Spam / promo / engagement-bait message', via: 'builtin', spam: true };
   }
   if (JUNK_BODY.test(combined) && !TRAVEL_INTENT.test(combined)) {
-    return { valid: false, reason: 'Marketing/notification email without travel intent', via: 'builtin' };
+    return { valid: false, reason: 'Marketing/notification email without travel intent', via: 'builtin', spam: true };
   }
   if (input.channel === 'EMAIL') {
     if (B2B_VENDOR.test(combined)) {
@@ -61,7 +63,7 @@ export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
   }
   // For WhatsApp / Instagram / Messenger: skip reel shares, stickers, likes, or generic non-enquiry chatter
   if (/^\[(ig_reel|story_mention|sticker|like|share|thumbs_up|attachment|message)\]$/i.test(text) || /^(instagram|messenger) chat$/i.test(text)) {
-    return { valid: false, reason: 'Non-lead media/reel share', via: 'builtin' };
+    return { valid: false, reason: 'Non-lead media/reel share', via: 'builtin', spam: true };
   }
   if (TRAVEL_INTENT.test(combined) || ENQUIRY_PHRASE.test(combined)) {
     return { valid: true, reason: 'Potential travel enquiry', via: 'builtin' };

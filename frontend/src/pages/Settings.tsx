@@ -884,12 +884,12 @@ const PROVIDER_INFO: Record<string, { title: string; subtitle: string; webhook?:
   },
   smtp: {
     title: 'Email account 1',
-    subtitle: 'Business email (e.g. info@travelbitholidays.co via Hostinger: smtp.hostinger.com, port 465, TLS true). Used by default for quotations, vouchers, invoices and replies.',
+    subtitle: 'Business email (e.g. info@travelbitholidays.co via Hostinger: smtp.hostinger.com, port 465, TLS true). All customer email (quotations, vouchers, invoices, replies) goes out from the info@ account only, with a copy in its Sent folder.',
     icon: <GmailIcon className="h-5 w-5" />,
   },
   gmail: {
     title: 'Email account 2',
-    subtitle: 'A second mailbox, e.g. Gmail with an App Password (smtp.gmail.com, port 465, TLS true). Choose it in the chat’s “From”, and it is used automatically if account 1 is offline.',
+    subtitle: 'A second mailbox, e.g. Gmail with an App Password (smtp.gmail.com, port 465, TLS true). Its incoming mail appears in Chat; customers are always answered from the info@ account.',
     icon: <GmailIcon className="h-5 w-5" />,
   },
   claude: {

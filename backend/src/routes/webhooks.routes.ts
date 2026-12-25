@@ -108,7 +108,7 @@ const processWhatsAppMessage: Processor = async (p) => {
   await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 }, lastMessageAt: new Date() } });
   emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: text.slice(0, 80) });
   if (!existingMsg) onInboundMessage({ customerId: customer.id, enquiryId, messageId: stored.id, channel: 'WHATSAPP', text });
-  const enquiry = await prisma.enquiry.findUnique({ where: { id: enquiryId }, select: { assignedToId: true, code: true } });
+  const enquiry = enquiryId ? await prisma.enquiry.findUnique({ where: { id: enquiryId }, select: { assignedToId: true, code: true } }) : null;
   if (enquiry?.assignedToId) await notify(enquiry.assignedToId, { type: 'WHATSAPP', title: `WhatsApp from ${customer.name}`, body: text.slice(0, 140), link: `/inbox/${conv.id}` });
 };
 
@@ -307,7 +307,7 @@ const processSocialMessage: Processor = async (p) => {
   await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 }, lastMessageAt: new Date() } });
   emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: text.slice(0, 80) });
   if (!existingMsg) onInboundMessage({ customerId: customer.id, enquiryId, messageId: stored.id, channel, text });
-  const enquiry = await prisma.enquiry.findUnique({ where: { id: enquiryId }, select: { assignedToId: true } });
+  const enquiry = enquiryId ? await prisma.enquiry.findUnique({ where: { id: enquiryId }, select: { assignedToId: true } }) : null;
   const label = channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger';
   if (enquiry?.assignedToId) await notify(enquiry.assignedToId, { type: channel, title: `${label} message from ${customer.name}`, body: text.slice(0, 140), link: `/inbox/${conv.id}` });
 };

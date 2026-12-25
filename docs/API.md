@@ -129,7 +129,7 @@ Built-in rules engine with a persistent queue (`ScheduledAction`, unique idempot
 
 **No approval for messages.** Welcome, off-hours, auto-reply, drip, trip and supplier-request messages all go out directly. A rule's `requireApproval` holds back only rules that issue a GST invoice. AI-read payment screenshots and ID proofs still wait for a person, because they change the ledger and traveller records rather than sending a message. `OUTBOUND_MESSAGE` and `SUPPLIER_REQUEST` approvals created before this change can still be approved or rejected.
 
-**Auto-reply (`sales.auto_reply`, MESSAGE_RECEIVED, 1-minute delay).** Every inbound WhatsApp, email, Instagram or Messenger message gets one reply on the same channel. The reply is written by Gemini; without AI, a short acknowledgement is sent (`autoReply.fallbackText`, at most once every 6 hours). It is skipped when anyone already replied (a consultant or the welcome message), when a newer customer message is waiting (a burst gets one reply), for leads marked INVALID, for no-reply email senders, and above `autoReply.maxPerConversationPerDay` (default 10). Settings: `automation.autoReply {enabled, useAi, maxPerConversationPerDay, fallbackText}`.
+**Auto-reply (`sales.auto_reply`, MESSAGE_RECEIVED, 1-minute delay).** Every inbound WhatsApp, email, Instagram or Messenger message gets one reply on the same channel. The reply is written by Gemini; without AI, a short acknowledgement is sent (`autoReply.fallbackText`; empty = asks for the missing trip details). It is skipped when anyone already replied (a consultant or the welcome message), when a newer customer message is waiting (a burst gets one reply), for leads marked INVALID, for no-reply email senders, and above `autoReply.maxPerConversationPerDay` (default 50, a guard against reply loops). The per-customer daily cap does not apply to these replies. No message tells the customer that the office is closed. Settings: `automation.autoReply {enabled, useAi, maxPerConversationPerDay, fallbackText}`.
 
 | Method | Path | Permission |
 |---|---|---|
@@ -170,7 +170,8 @@ Chats are private to their owner. The assistant reads and prepares changes throu
 | GET | /status | `{available, model, reason}`. The Claude key comes from Settings → Integrations → Claude, or `ANTHROPIC_API_KEY` on the server |
 | GET/POST | /chats | List or start chats |
 | GET/DELETE | /chats/:id | `{items: [{role, text, tools?}], actions, usage}` |
-| POST | /chats/:id/messages `{text}` | One assistant turn → `{reply, actions}`. A failed turn saves nothing. |
+| POST | /chats/:id/messages `{text}` | One assistant turn → `{reply, actions}`. A failed turn saves nothing. With `background: true` it returns 202 at once; follow it through `/live`. |
+| GET | /chats/:id/live | Progress of the current turn → `{running, text, reply, tools, error}`. When `running` turns false, reload the chat. `error` says why the last turn failed. |
 | POST | /actions/:id/confirm · /actions/:id/reject | Runs or cancels one proposed change, at most once. Messages that were already sent return 400. The outcome is reported to the model on the next turn. |
 
 **Read tools:** search, enquiries, customers, conversation, bookings, follow-ups, quotations, packages, lookups, dashboard, reports.

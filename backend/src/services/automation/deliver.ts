@@ -10,6 +10,7 @@ import { prisma } from '../../lib/prisma';
 import { getSetting } from '../../lib/settings';
 import { waMeLink } from '../../lib/phone';
 import { getConnected } from '../../integrations/registry';
+import { officialEmailAccount } from '../../integrations/email';
 import { resolveLine } from '../../integrations/whatsapp';
 import { renderTemplate, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppTemplateToCustomer, sendWhatsAppToCustomer } from '../messaging.service';
 import {
@@ -36,6 +37,8 @@ export interface DeliverInput {
   category: MessageCategory;
   urgent?: boolean;
   respectQuietHours?: boolean;
+  /** Answers a message the customer just sent: the per-customer daily cap does not hold it back. */
+  reply?: boolean;
   vars: Record<string, string>;
   pdf?: () => Promise<{ buffer: Buffer; filename: string }>;
   dryRun: boolean;
@@ -76,9 +79,7 @@ export async function pickTemplate(key: string, language?: 'hinglish' | 'english
   return prisma.messageTemplate.findFirst({ where: { key, isActive: true } });
 }
 
-async function emailConnected() {
-  return !!((await getConnected('smtp')) || (await getConnected('gmail')));
-}
+const emailConnected = async () => !!(await officialEmailAccount())?.connected;
 
 export async function deliverToCustomer(input: DeliverInput): Promise<DeliverResult> {
   const customer = await prisma.customer.findFirst({ where: { id: input.customerId, deletedAt: null } });
@@ -123,7 +124,7 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
       urgent: !!input.urgent,
       channel,
       customerSentToday: sentToday,
-      maxPerCustomerPerDay: a.rateLimits.maxOutboundPerCustomerPerDay,
+      maxPerCustomerPerDay: input.reply ? 0 : a.rateLimits.maxOutboundPerCustomerPerDay,
       globalWhatsAppLastHour: channel === 'WHATSAPP' ? await globalWhatsAppAutomationLastHour(now) : 0,
       maxGlobalWhatsAppPerHour: a.rateLimits.maxGlobalWhatsAppPerHour,
       now,
@@ -166,7 +167,7 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
         continue;
       }
       if (!(await emailConnected())) {
-        skip('NOT_CONNECTED', 'No email account (SMTP / Gmail) connected', `mailto:${customer.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`);
+        skip('NOT_CONNECTED', 'The official email account is not connected', `mailto:${customer.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`);
         continue;
       }
       if (input.dryRun) {

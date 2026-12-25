@@ -11,6 +11,7 @@ import { simpleParser, type ParsedMail } from 'mailparser';
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { getCredentials } from './registry';
+import { deriveImapHost } from './email';
 import { getConversation } from '../services/messaging.service';
 import { handleInboundEmail } from '../services/enquiry.service';
 import { onInboundMessage } from '../services/automation';
@@ -27,15 +28,6 @@ interface SmtpConfig {
 type Account = 'smtp' | 'gmail';
 const FIRST_RUN = 30;
 const PER_RUN = 100;
-
-function deriveImapHost(smtpHost: string): string {
-  const h = smtpHost.trim().toLowerCase();
-  if (h === 'smtp.gmail.com') return 'imap.gmail.com';
-  if (h === 'smtp.hostinger.com') return 'imap.hostinger.com';
-  if (h === 'smtp.office365.com') return 'outlook.office365.com';
-  if (h.startsWith('smtp.')) return `imap.${h.slice(5)}`;
-  return smtpHost.trim();
-}
 
 const AUTOMATED_SENDER =
   /^(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|security|digest|newsletter|news|updates?|info-noreply|marketing|promotions?|offers?|billing|invoice|statements?|support-noreply|accounts?-noreply)([+._-].*)?@/i;

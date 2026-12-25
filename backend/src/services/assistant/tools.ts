@@ -24,6 +24,8 @@ interface BaseTool {
 export interface ReadTool extends BaseTool {
   kind: 'read';
   request: (input: Record<string, any>) => { path: string };
+  /** keeps only what the model needs: less to read means a faster answer */
+  shape?: (data: any) => unknown;
 }
 export interface WriteTool extends BaseTool {
   kind: 'write';
@@ -68,6 +70,15 @@ const REPORTS = ['outstanding', 'collections', 'consultants', 'packages', 'lost-
 const SUMMARY = str('One short sentence, in the user’s language, describing exactly what will happen – shown on the Confirm button card.');
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}/, 'Use an ISO date / date-time');
 
+/** One lead in a list. Tracking, form and AI-extract fields stay out; get_enquiry has the full record. */
+const leadRow = (e: Record<string, any>) => ({
+  ...pick(e, ['id', 'code', 'status', 'priority', 'leadTier', 'leadScore', 'source', 'packageInterest', 'travelDateText', 'travelMonth', 'paxCount', 'budget', 'createdAt', 'nextFollowUpAt', 'lastActivityAt', 'lostReason']),
+  customer: e.customer ? pick(e.customer, ['id', 'name', 'phone', 'email', 'city']) : undefined,
+  destination: e.destination?.name,
+  package: e.package?.name,
+  assignedTo: e.assignedTo?.name,
+});
+
 export const TOOLS: CrmTool[] = [
   // ─────────────── read ───────────────
   {
@@ -111,6 +122,7 @@ export const TOOLS: CrmTool[] = [
     }),
     perms: ['enquiry.read.all', 'enquiry.read.own'],
     request: (i) => ({ path: `/enquiries${qs({ q: i.query, status: i.status, followUp: i.followUp, destinationId: i.destinationId, assignedToId: i.assignedToId, travelMonth: i.travelMonth, from: i.from, to: i.to, sort: i.sort, dir: i.dir, page: i.page, pageSize: 25 })}` }),
+    shape: (d) => (Array.isArray(d?.items) ? { ...d, items: d.items.map(leadRow) } : d),
   },
   {
     kind: 'read',

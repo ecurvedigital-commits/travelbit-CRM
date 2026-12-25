@@ -36,7 +36,7 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     key: 'sales.off_hours',
     name: 'Off-hours auto-reply + morning call task',
-    description: 'Outside office hours or on a holiday: replies that a consultant will call at opening time and creates a priority call task for then.',
+    description: 'Outside office hours or on a holiday: thanks the customer and asks for the trip details (it never says the office is closed), and creates a priority call task for opening time.',
     trigger: 'ENQUIRY_CREATED',
     conditions: { insideOfficeHours: false },
     actions: [
@@ -57,7 +57,7 @@ export const SYSTEM_RULES: SystemRule[] = [
   {
     key: 'sales.auto_reply',
     name: 'Auto-reply to every customer message',
-    description: 'About a minute after a customer writes (WhatsApp, email, Instagram, Messenger), replies on the same channel with an AI answer – no approval. Skipped when a consultant or the welcome message already replied, or a newer message is waiting. Without AI, a short acknowledgement is sent (at most once in 6 hours).',
+    description: 'About a minute after a customer writes (WhatsApp, email, Instagram, Messenger), replies on the same channel with an AI answer – no approval. Skipped when a consultant or the welcome message already replied, or a newer message is waiting. Without AI, a short acknowledgement is sent.',
     trigger: 'MESSAGE_RECEIVED',
     actions: [{ type: 'WORKFLOW', name: 'autoReply' }],
     delayMinutes: 1,

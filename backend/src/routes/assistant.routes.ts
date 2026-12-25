@@ -10,7 +10,8 @@ import { ah, badRequest, notFound } from '../lib/http';
 import { requirePermission } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { audit } from '../lib/audit';
-import { assistantConfig, chatContext, decideAction, runTurn, toDisplay, DEFAULT_MODEL, type AssistantUser } from '../services/assistant/assistant';
+import { logger } from '../lib/logger';
+import { assistantConfig, chatContext, decideAction, liveTurn, runTurn, toDisplay, DEFAULT_MODEL, type AssistantUser } from '../services/assistant/assistant';
 
 const r = Router();
 r.use(requirePermission('assistant.use'));
@@ -77,11 +78,30 @@ r.delete(
   }),
 );
 
+/** Progress of the current turn (polled by the panel). */
+r.get(
+  '/chats/:id/live',
+  ah(async (req, res) => {
+    const chat = await prisma.assistantChat.findFirst({ where: { id: req.params.id, userId: req.user!.id }, select: { id: true } });
+    if (!chat) throw notFound('Chat');
+    res.json(liveTurn(chat.id));
+  }),
+);
+
 r.post(
   '/chats/:id/messages',
-  validate(z.object({ text: z.string().trim().min(1).max(8000) })),
+  validate(z.object({ text: z.string().trim().min(1).max(8000), background: z.boolean().optional() })),
   ah(async (req, res) => {
     const chat = await ownChat(req, req.params.id);
+    if (req.body.background) {
+      // answer at once; the turn goes on without this connection and is followed through /live
+      let started = () => {};
+      const start = new Promise<void>((resolve) => (started = resolve));
+      const turn = runTurn(chat.id, me(req), auth(req), req.body.text, started);
+      await Promise.race([start, turn]); // a turn that cannot start still fails here, as a normal error
+      turn.catch((e) => logger.debug({ err: (e as Error).message, chatId: chat.id }, 'assistant: background turn failed')); // reported through /live
+      return res.status(202).json(liveTurn(chat.id));
+    }
     const out = await runTurn(chat.id, me(req), auth(req), req.body.text);
     const actions = await prisma.assistantAction.findMany({ where: { id: { in: out.actions.map((a) => a.id) } }, orderBy: { createdAt: 'asc' } });
     res.json({ reply: out.reply, actions: actions.map(actionView), usage: out.usage });

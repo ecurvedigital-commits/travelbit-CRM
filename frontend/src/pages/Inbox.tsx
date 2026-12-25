@@ -22,7 +22,7 @@ import { CHANNEL_TABS, chatLink, conversationChannelToTab, sourceToTab, tabByKey
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Line = { key: string; label: string; status: string };
-type InboxStatus = Partial<Record<StatusKey, { status: string }>> & { whatsappLines?: Line[]; emailAccounts?: Line[] };
+type InboxStatus = Partial<Record<StatusKey, { status: string }>> & { whatsappLines?: Line[]; emailAccounts?: Line[]; emailFrom?: Line | null };
 
 export default function Inbox() {
   const { id, customerId } = useParams();
@@ -548,7 +548,7 @@ function pickVia(preferred: ReplyVia, c: ThreadCustomer | undefined): ReplyVia {
 
 /** Lines to send from for a channel, and the default: the chat's own line, else the first connected one. */
 function linesFor(via: ReplyVia, status: InboxStatus | undefined, c: ThreadCustomer | undefined) {
-  const lines = (via === 'WHATSAPP' ? status?.whatsappLines : via === 'EMAIL' ? status?.emailAccounts : undefined) ?? [];
+  const lines = (via === 'WHATSAPP' ? status?.whatsappLines : via === 'EMAIL' && status?.emailFrom ? [status.emailFrom] : undefined) ?? [];
   const own = c?.conversations?.find((cv) => cv.channel === via)?.account;
   const def = lines.find((l) => l.key === own && l.status === 'CONNECTED') ?? lines.find((l) => l.status === 'CONNECTED') ?? lines[0];
   return { lines, def: def?.key ?? '' };
@@ -593,7 +593,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
         fd.append('channel', via);
         fd.append('text', text.trim());
         if (via === 'EMAIL' && subject) fd.append('subject', subject);
-        if ((via === 'WHATSAPP' || via === 'EMAIL') && account) fd.append('account', account);
+        if (via === 'WHATSAPP' && account) fd.append('account', account);
         fd.append('file', file);
         return api.post<SendResultData>('/inbox/start', fd);
       }
@@ -602,7 +602,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
         channel: via,
         text: text.trim(),
         subject: via === 'EMAIL' ? subject || undefined : undefined,
-        account: (via === 'WHATSAPP' || via === 'EMAIL') && account ? account : undefined,
+        account: via === 'WHATSAPP' && account ? account : undefined,
       });
     },
     onSuccess: (r) => {
@@ -792,12 +792,17 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
             </select>
           </label>
         )}
+        {via === 'EMAIL' && status?.emailFrom && (
+          <div className="text-xs text-ink-muted">
+            From <b>{status.emailFrom.label}</b>
+          </div>
+        )}
         {offline && (
           <div className="text-[11px] text-amber-700">
             {via === 'WHATSAPP'
               ? 'WhatsApp API offline: the message is saved and you get a button to send it from WhatsApp.'
               : via === 'EMAIL'
-                ? 'Email offline: the email is saved and opens your email app to send.'
+                ? 'The official email is not connected: the email is saved here and opens your email app to send.'
                 : `${via === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} is not connected: the reply is saved and you get a link to the Meta inbox to send it.`}
           </div>
         )}

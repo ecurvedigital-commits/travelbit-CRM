@@ -134,15 +134,18 @@ export async function sendEmailToCustomer(
   customer: { id: string; email: string | null },
   subject: string,
   text: string,
-  opts: { userId?: string; templateName?: string; attachments?: { filename: string; content: Buffer }[]; chatAttachment?: ChatAttachment; account?: string | null; meta?: Record<string, unknown> } = {},
+  opts: { userId?: string; templateName?: string; attachments?: { filename: string; content: Buffer }[]; chatAttachment?: ChatAttachment; meta?: Record<string, unknown> } = {},
 ): Promise<OutboundResult> {
   if (!customer.email) throw new Error('Customer has no email address');
-  const account = (opts.account || (await conversationAccount(customer.id, 'EMAIL'))) as 'smtp' | 'gmail' | null;
+  // "Re: …" answers the customer's latest email, so it threads under it in their mailbox
+  const answered = /^re:/i.test(subject)
+    ? await prisma.message.findFirst({ where: { direction: 'INBOUND', channel: 'EMAIL', externalId: { startsWith: '<' }, conversation: { customerId: customer.id } }, orderBy: { createdAt: 'desc' }, select: { externalId: true } })
+    : null;
   const mailAtts = opts.chatAttachment
     ? [...(opts.attachments ?? []), { filename: opts.chatAttachment.filename, content: opts.chatAttachment.buffer }]
     : opts.attachments;
   const body = text || (opts.chatAttachment ? `[file: ${opts.chatAttachment.filename}]` : '');
-  const result = await sendEmail({ to: customer.email, subject, text: body, attachments: mailAtts, provider: account });
+  const result = await sendEmail({ to: customer.email, subject, text: body, attachments: mailAtts, official: true, inReplyTo: answered?.externalId ?? undefined, automated: opts.meta?.automation === true });
   const fileMeta = opts.chatAttachment
     ? { attachments: [{ type: socialMediaKind(opts.chatAttachment.mimeType), url: opts.chatAttachment.localUrl, name: opts.chatAttachment.filename, mimeType: opts.chatAttachment.mimeType }] }
     : opts.attachments

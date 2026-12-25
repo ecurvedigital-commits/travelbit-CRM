@@ -15,6 +15,7 @@ import { useToast } from './ui';
 
 interface Item { role: 'user' | 'assistant'; text: string; tools?: string[] }
 interface Action { id: string; tool: string; summary: string; input: Record<string, unknown>; status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'FAILED'; error: string | null; result: unknown; createdAt: string }
+interface Live { running: boolean; text: string; reply: string; tools: string[]; error: string | null }
 interface Chat { id: string; title: string; items: Item[]; actions: Action[] }
 
 const TOOL_LABEL: Record<string, string> = {
@@ -45,6 +46,8 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   const [text, setText] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [optimistic, setOptimistic] = useState<string | null>(null);
+  /** the turn being answered; kept on screen until the finished chat has been reloaded */
+  const [turn, setTurn] = useState<(Live & { chatId: string }) | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
   const status = useQuery<{ available: boolean; model: string | null; reason: string | null }>({ queryKey: ['assistant', 'status'], queryFn: () => api.get('/assistant/status'), enabled: open, staleTime: 60_000 });
@@ -65,18 +68,54 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     if (chatId) localStorage.setItem(STORE, chatId);
   }, [chatId]);
 
+  // The answer is written on the server and followed here, so refreshing the page or losing the connection does not lose it.
+  const live = useQuery<Live>({
+    queryKey: ['assistant', 'live', chatId],
+    queryFn: () => api.get(`/assistant/chats/${chatId}/live`),
+    enabled: open && !!chatId,
+    staleTime: 0,
+    refetchInterval: (q) => (q.state.data?.running ? 1000 : false),
+  });
+  useEffect(() => {
+    const l = live.data;
+    if (!l || !chatId) return;
+    if (l.running) return setTurn({ ...l, chatId });
+    if (turn?.chatId !== chatId) return;
+    let stale = false;
+    const { text: asked } = turn;
+    void (async () => {
+      await qc.invalidateQueries({ queryKey: ['assistant', 'chat', chatId] });
+      if (stale) return;
+      const saved = qc.getQueryData<Chat>(['assistant', 'chat', chatId])?.items.filter((i) => i.role === 'user').at(-1)?.text === asked;
+      if (!saved && !l.error) {
+        setText((t) => t || asked);
+        toast.error('The answer was interrupted – please send it again');
+      }
+      setTurn(null);
+      void qc.invalidateQueries({ queryKey: ['assistant', 'chats'] });
+    })();
+    return () => {
+      stale = true;
+    };
+    // `turn` is only read when the server's state changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live.data, chatId]);
+
   const create = useMutation({ mutationFn: () => api.post<Chat>('/assistant/chats', {}) });
   const send = useMutation({
     mutationFn: async (t: string) => {
       const id = chatId ?? (await create.mutateAsync()).id;
       if (!chatId) setChatId(id);
-      return api.post<{ reply: string; actions: Action[] }>(`/assistant/chats/${id}/messages`, { text: t }).then((r) => ({ ...r, id }));
+      const started = await api.post<Live>(`/assistant/chats/${id}/messages`, { text: t, background: true });
+      await qc.cancelQueries({ queryKey: ['assistant', 'live', id] }); // a poll sent before the start would say "not running"
+      setTurn({ ...started, text: t, chatId: id });
+      qc.setQueryData(['assistant', 'live', id], started);
+      return id;
     },
     onMutate: (t) => setOptimistic(t),
-    onSettled: (r) => {
+    onSettled: () => {
       setOptimistic(null);
-      qc.invalidateQueries({ queryKey: ['assistant', 'chat', r?.id ?? chatId] });
-      qc.invalidateQueries({ queryKey: ['assistant', 'chats'] });
+      void qc.invalidateQueries({ queryKey: ['assistant', 'live'] });
     },
     onError: (e, t) => {
       setText(t);
@@ -107,7 +146,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => {
     // braces matter: scrollIntoView returns a Promise in newer browsers, and an effect may only return a cleanup function
     end.current?.scrollIntoView({ block: 'end' });
-  }, [chat.data?.items.length, chat.data?.actions.length, optimistic, open]);
+  }, [chat.data?.items.length, chat.data?.actions.length, optimistic, turn?.reply, turn?.tools.length, live.data?.error, open]);
   useEffect(() => {
     if (!open) return;
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -116,9 +155,12 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   }, [open, onClose]);
   if (!open) return null;
 
+  const current = turn?.chatId === chatId ? turn : null;
+  const busy = send.isPending || !!current;
+  const failed = !busy && live.data?.error ? live.data : null;
   const submit = (t = text) => {
     const v = t.trim();
-    if (!v || send.isPending) return;
+    if (!v || busy) return;
     setText('');
     send.mutate(v);
   };
@@ -183,7 +225,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
               )}
             </div>
           )}
-          {!items.length && !optimistic && !unavailable && (
+          {!items.length && !optimistic && !current && !failed && !unavailable && (
             <div className="space-y-3 pt-6 text-center">
               <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-mint text-forest">
                 <Bot className="h-6 w-6" />
@@ -202,10 +244,19 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
           {items.map((m, i) => (
             <Bubble key={i} item={m} />
           ))}
-          {optimistic && <Bubble item={{ role: 'user', text: optimistic }} />}
-          {send.isPending && (
+          {(current || optimistic) && <Bubble item={{ role: 'user', text: current?.text ?? optimistic! }} />}
+          {current && (current.reply || current.tools.length > 0) && <Bubble item={{ role: 'assistant', text: current.reply || 'Looking at the results…', tools: current.tools }} />}
+          {busy && (
             <div className="flex items-center gap-2 text-xs text-ink-muted">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Working on it – looking things up in the CRM…
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {current?.reply ? 'Writing…' : 'Working on it…'}
+            </div>
+          )}
+          {failed && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              <div>“{failed.text}” was not answered: {failed.error}</div>
+              <button className="mt-1 font-semibold underline" onClick={() => submit(failed.text)}>
+                Try again
+              </button>
             </div>
           )}
           {actions.map((a) => (
@@ -230,7 +281,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
                 }
               }}
             />
-            <button className="btn-forest shrink-0 self-end" disabled={!text.trim() || send.isPending || !!unavailable} onClick={() => submit()} aria-label="Send">
+            <button className="btn-forest shrink-0 self-end" disabled={!text.trim() || busy || !!unavailable} onClick={() => submit()} aria-label="Send">
               <Send className="h-4 w-4" />
             </button>
           </div>

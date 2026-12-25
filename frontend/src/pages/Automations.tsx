@@ -544,7 +544,7 @@ function ConfigTab() {
             <Field label="Language">
               <Select value={s.welcome.language} disabled={!manage} onChange={(e) => set('welcome', 'language', e.target.value)} options={[['hinglish', 'Hinglish'], ['english', 'English']]} />
             </Field>
-            {tog('offHours', 'enabled', 'Off-hours reply', 'Tells the customer when the team will reply.')}
+            {tog('offHours', 'enabled', 'Off-hours reply', 'Thanks the customer and asks for the trip details. It never says the office is closed.')}
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Quote follow-up days">
                 <Input {...list('drip', 'quoteFollowUpDays')} />
@@ -668,13 +668,13 @@ function ConfigTab() {
         <Card title="Auto-reply to customer messages">
           <div className="space-y-3">
             {tog('autoReply', 'enabled', 'Reply to every customer message automatically', 'About a minute after a customer writes, on the same channel – no approval. Skipped when a consultant or the welcome message already replied.')}
-            {tog('autoReply', 'useAi', 'Write the reply with AI (Gemini)', 'Needs the Gemini key and “Reply suggestions” below. Without AI a short acknowledgement is sent, at most once in 6 hours.')}
+            {tog('autoReply', 'useAi', 'Write the reply with AI (Gemini)', 'Needs the Gemini key and “Reply suggestions” below. Without AI a short acknowledgement is sent.')}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Max auto-replies per chat per day">
                 <Input min={1} max={50} {...num('autoReply', 'maxPerConversationPerDay')} />
               </Field>
             </div>
-            <Field label="Acknowledgement text (used without AI)" hint="Empty = “Thank you for your message! Our travel expert will get back to you shortly.”">
+            <Field label="Acknowledgement text (used without AI)" hint="Empty = thanks the customer and asks for the missing trip details.">
               <Textarea rows={2} {...txt('autoReply', 'fallbackText')} />
             </Field>
           </div>
