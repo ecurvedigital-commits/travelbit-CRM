@@ -15,7 +15,7 @@ import { useToast } from './ui';
 
 interface Item { role: 'user' | 'assistant'; text: string; tools?: string[] }
 interface Action { id: string; tool: string; summary: string; input: Record<string, unknown>; status: 'PENDING' | 'CONFIRMED' | 'REJECTED' | 'FAILED'; error: string | null; result: unknown; createdAt: string }
-interface Live { running: boolean; text: string; reply: string; tools: string[]; error: string | null }
+interface Live { running: boolean; text: string; reply: string; tools: string[]; error: string | null; stage?: string | null }
 interface Chat { id: string; title: string; items: Item[]; actions: Action[] }
 
 const TOOL_LABEL: Record<string, string> = {
@@ -74,8 +74,30 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     queryFn: () => api.get(`/assistant/chats/${chatId}/live`),
     enabled: open && !!chatId,
     staleTime: 0,
-    refetchInterval: (q) => (q.state.data?.running ? 500 : false),
+    retry: 1,
+    refetchInterval: (q) => (!q.state.error && q.state.data?.running ? 1000 : false),
   });
+  // If /live returns 404 (deleted/stale chat), stop the spinner cleanly instead of hanging forever.
+  useEffect(() => {
+    if (!live.error || !chatId) return;
+    const statusCode = (live.error as { status?: number })?.status;
+    if (statusCode === 404) {
+      const asked = turn?.text;
+      localStorage.removeItem(STORE);
+      setChatId(null);
+      setTurn(null);
+      if (asked) setText((t) => t || asked);
+      toast.error('This chat was not found on the server – started a new chat');
+      return;
+    }
+    if (turn?.chatId === chatId) {
+      const asked = turn.text;
+      setTurn(null);
+      if (asked) setText((t) => t || asked);
+      toast.error('Lost connection to the assistant – please check and try again');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live.error, chatId]);
   useEffect(() => {
     const l = live.data;
     if (!l || !chatId) return;
@@ -251,7 +273,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
         {current && (current.reply || current.tools.length > 0) && <Bubble live item={{ role: 'assistant', text: current.reply, tools: current.tools }} />}
         {busy && (
           <div className="flex items-center gap-2 text-xs text-ink-muted">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {current?.reply ? 'Writing…' : current?.tools.length ? 'Preparing your answer…' : 'Thinking…'} <Elapsed />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {current?.stage || (current?.reply ? 'Writing…' : current?.tools.length ? 'Preparing your answer…' : 'Thinking…')} <Elapsed />
           </div>
         )}
         {failed && (
