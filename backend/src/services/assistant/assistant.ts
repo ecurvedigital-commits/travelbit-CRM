@@ -25,8 +25,9 @@ type ToolResult = Anthropic.Beta.BetaToolResultBlockParam;
 export const DEFAULT_MODEL = 'claude-opus-5-6';
 const MAX_STEPS = 12; // model calls per user message
 const MAX_TOKENS = 16_000;
-const TURN_DEADLINE_MS = 3 * 60_000; // no new or ongoing Claude call beyond this, so a stuck turn cannot block the chat
-const STALL_MS = 45_000; // a Claude call that sends nothing for this long is dropped and asked once more
+const TURN_DEADLINE_MS = 2 * 60_000; // no new or ongoing Claude call beyond this, so a stuck turn cannot block the chat
+const STALL_MS = 45_000; // a Claude call that sends no real progress for this long is dropped and asked once more
+const STEP_MAX_MS = 60_000; // hard cap per single Claude call, even if keep-alive pings keep arriving
 let stallMs = STALL_MS;
 /** Tests only. */
 export const __setAssistantStallMs = (ms: number | null) => {
@@ -57,7 +58,7 @@ export const __setAssistantTransport = (fn: CreateFn | null) => {
 /** Failed attempts are retried by the SDK; log them, or a rate limit just looks like a slow answer. */
 const loggedFetch: typeof fetch = async (url, init) => {
   const res = await fetch(url, init);
-  if (!res.ok) logger.warn({ status: res.status, requestId: res.headers.get('request-id') }, 'assistant: Claude attempt failed');
+  if (!res.ok) logger.warn({ status: res.status, requestId: res.headers.get('request-id') }, `assistant: Claude attempt failed (HTTP ${res.status})`);
   return res;
 };
 
@@ -80,6 +81,7 @@ export async function assistantConfig(): Promise<{ ok: true; model: string; crea
     create: (body, opts) => {
       const stream = client!.beta.messages.stream(body, { signal: opts?.signal });
       if (opts?.onText) stream.on('text', opts.onText);
+      // Hard per-step cap (`stepCap`) guarantees a stuck/endless stream cannot hang past STEP_MAX_MS.
       if (opts?.onActivity) stream.on('streamEvent', opts.onActivity);
       return stream.finalMessage();
     },
@@ -183,14 +185,16 @@ export interface LiveTurn {
   reply: string; // answer so far
   tools: string[];
   error: string | null; // why the last turn failed (kept for a while, history does not have it)
+  stage?: string | null; // short status line (e.g. "Retrying Claude…")
 }
 const live = new Map<string, LiveTurn>();
 const LIVE_ERROR_TTL_MS = 10 * 60_000;
-export const liveTurn = (chatId: string): LiveTurn => live.get(chatId) ?? { running: false, text: '', reply: '', tools: [], error: null };
+export const liveTurn = (chatId: string): LiveTurn => live.get(chatId) ?? { running: false, text: '', reply: '', tools: [], error: null, stage: null };
 
 /** Sent with each user turn, not in SYSTEM_PROMPT: changing the system prompt or the tools would invalidate the
  *  thinking blocks stored in existing chats. */
-const LIST_STYLE = 'Lists: one short line per record. With more than 10 matches, show the 10 most relevant, give the total and offer the rest, unless the user asked for all of them.\nSpeed: the user is waiting in a chat popup. Look up only what the question needs, make independent lookups in the same step, and answer as soon as you have the data.';
+const LIST_STYLE =
+  'Lists: one short line per record. With more than 10 matches, show the 10 most relevant, give the total and offer the rest, unless the user asked for all of them.\nSpeed: the user is waiting in a chat popup. Look up only what the question needs, make independent lookups in the same step, and answer as soon as you have the data.\nDuplicate names: before updating any customer/enquiry or sending a message/quotation, if more than one record matches the name and the user has not given a unique phone, email, code or id, DO NOT guess or call a write tool yet – list the matches with name, phone, email, city and enquiry/booking code and ask the user which exact person they mean.';
 
 export interface TurnResult {
   reply: string;
@@ -231,17 +235,22 @@ export async function runTurn(chatId: string, user: AssistantUser, authorization
       const before = state.reply;
       const t0 = Date.now();
       const stall = new AbortController();
+      const maxStepMs = Math.min(TURN_DEADLINE_MS, Math.max(stallMs * 2, stallMs === STALL_MS ? STEP_MAX_MS : stallMs));
+      const stepCap = AbortSignal.timeout(maxStepMs);
       let timer = setTimeout(() => stall.abort(), stallMs);
       const alive = () => {
         clearTimeout(timer);
         timer = setTimeout(() => stall.abort(), stallMs);
       };
       let firstTextMs: number | null = null;
+      state.stage = retried ? 'Retrying Claude…' : null;
+      logger.info({ chatId, step, retried, model: chat.model || cfg.model, msgs: msgs.length }, `assistant: step ${step} start${retried ? ' (retry)' : ''} model=${chat.model || cfg.model} msgs=${msgs.length}`);
       const res = await cfg.create(requestBody(chat.model || cfg.model, system, toolDefs, msgs), {
-        signal: AbortSignal.any([deadline, stall.signal]),
+        signal: AbortSignal.any([deadline, stepCap, stall.signal]),
         onActivity: alive,
         onText: (delta) => {
           alive();
+          state.stage = null;
           if (firstTextMs === null) {
             firstTextMs = Date.now() - t0;
             if (before) state.reply += '\n\n';
@@ -250,17 +259,20 @@ export async function runTurn(chatId: string, user: AssistantUser, authorization
         },
       })
         .catch((e: unknown) => {
-          if (!stall.signal.aborted || deadline.aborted) throw e;
+          const timedOut = (stall.signal.aborted || stepCap.aborted) && !deadline.aborted;
+          if (!timedOut) throw e;
           state.reply = before;
-          logger.warn({ chatId, step, ms: Date.now() - t0, retried }, 'assistant: Claude call stalled');
+          const elapsed = Date.now() - t0;
+          logger.warn({ chatId, step, ms: elapsed, retried, reason: stepCap.aborted ? 'step_cap' : 'stall' }, `assistant: step ${step} stalled after ${elapsed}ms (${stepCap.aborted ? 'step cap' : 'no progress'}, retried=${retried})`);
           if (retried) throw new HttpError(504, 'Claude is not responding right now – please try again in a minute');
           return null; // nothing was run or saved by this call, so it can simply be asked again
         })
         .finally(() => clearTimeout(timer));
       if (!res) return ask(step, msgs, true);
+      const elapsed = Date.now() - t0;
       logger.info(
-        { chatId, step, ms: Date.now() - t0, firstTextMs, stop: res.stop_reason, input: res.usage.input_tokens, cacheRead: res.usage.cache_read_input_tokens, cacheWrite: res.usage.cache_creation_input_tokens, output: res.usage.output_tokens },
-        'assistant: Claude call',
+        { chatId, step, ms: elapsed, firstTextMs, stop: res.stop_reason, input: res.usage.input_tokens, cacheRead: res.usage.cache_read_input_tokens, cacheWrite: res.usage.cache_creation_input_tokens, output: res.usage.output_tokens },
+        `assistant: step ${step} done (${elapsed}ms, firstText=${firstTextMs ?? 'none'}ms, stop=${res.stop_reason}, in=${res.usage.input_tokens}, out=${res.usage.output_tokens})`,
       );
       if (res.stop_reason === 'schema_enforcement_failed') state.reply = before; // discarded and asked again
       return res;
@@ -336,13 +348,17 @@ export async function runTurn(chatId: string, user: AssistantUser, authorization
       prisma.assistantAction.updateMany({ where: { id: { in: reports.ids } }, data: { reported: true } }),
     ]);
     live.delete(chatId);
-    logger.info({ chatId, ms: Date.now() - startedAt, tools: state.tools }, 'assistant: turn done');
+    const totalMs = Date.now() - startedAt;
+    logger.info({ chatId, ms: totalMs, tools: state.tools }, `assistant: turn done (${totalMs}ms, tools=${state.tools.join(',') || 'none'})`);
     return { reply, stopReason, actions: proposed, usage };
   } catch (e) {
     const err = deadline.aborted ? new HttpError(504, 'This took too long and was stopped – please try again, or ask for less at once') : e instanceof Anthropic.APIError ? new HttpError(502, describeApiError(e)) : e;
-    logger.warn({ chatId, ms: Date.now() - startedAt, tools: state.tools, err: (e as Error).message }, 'assistant: turn failed');
+    const totalMs = Date.now() - startedAt;
+    const msg = err instanceof HttpError ? err.message : (e as Error).message;
+    logger.warn({ chatId, ms: totalMs, tools: state.tools, err: msg }, `assistant: turn failed (${totalMs}ms, tools=${state.tools.join(',') || 'none'}): ${msg}`);
     if (live.get(chatId) === state) {
       state.running = false;
+      state.stage = null;
       state.error = err instanceof HttpError ? err.message : 'Something went wrong – please try again';
       setTimeout(() => live.get(chatId) === state && live.delete(chatId), LIVE_ERROR_TTL_MS).unref();
     }
@@ -380,9 +396,14 @@ async function runTool(call: { id: string; name: string; input: unknown }, allow
   try {
     if (tool.kind === 'read') {
       const r = await internalApi(ctx.authorization, 'GET', tool.request(input).path);
-      if (!r.ok) return err(apiError(r.status, r.data));
+      const ms = Date.now() - t0;
+      if (!r.ok) {
+        const msg = apiError(r.status, r.data);
+        logger.warn({ chatId: ctx.chatId, tool: call.name, status: r.status, ms }, `assistant: lookup ${call.name} FAILED (${ms}ms, HTTP ${r.status}): ${msg.slice(0, 140)}`);
+        return err(msg);
+      }
       const content = toModelText(tool.shape ? tool.shape(r.data) : r.data);
-      logger.info({ chatId: ctx.chatId, tool: call.name, ms: Date.now() - t0, chars: content.length }, 'assistant: lookup');
+      logger.info({ chatId: ctx.chatId, tool: call.name, ms, chars: content.length }, `assistant: lookup ${call.name} ok (${ms}ms, ${content.length} chars)`);
       return { result: { type: 'tool_result', tool_use_id: call.id, content } };
     }
     if (tool.direct) return await runDirect(tool, call.id, input, ctx);

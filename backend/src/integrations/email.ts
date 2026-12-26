@@ -101,7 +101,7 @@ export async function sendEmail(opts: {
   subject: string;
   text: string;
   html?: string;
-  attachments?: { filename: string; content: Buffer }[];
+  attachments?: { filename: string; content: Buffer; cid?: string; contentDisposition?: 'inline' | 'attachment' }[];
   /** Message-ID of the customer's email this answers, so it stays in the same thread. */
   inReplyTo?: string;
   /** Sent by an automation: tells other mail robots not to answer it (prevents reply loops). */

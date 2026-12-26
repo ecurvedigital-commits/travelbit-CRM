@@ -3,12 +3,29 @@
  * with its real status: SENT when the provider accepted it, NOT_SENT (with a
  * wa.me / mailto fallback link) when the integration is not connected.
  */
+import fs from 'fs';
+import path from 'path';
 import type { Channel } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { sendWhatsAppDocument, sendWhatsAppMedia, sendWhatsAppTemplate, sendWhatsAppText, type SendResult } from '../integrations/whatsapp';
 import { sendEmail } from '../integrations/email';
 import { sendSocialAttachment, sendSocialText } from '../integrations/meta';
+import { getSetting } from '../lib/settings';
+import { brandedEmailHtml, type EmailCta, type EmailHighlight } from '../lib/emailHtml';
 import { emitToStaff } from '../lib/socket';
+
+const EMAIL_LOGO_CID = 'travelbit-logo';
+const EMAIL_LOGO_PATH = path.resolve(__dirname, '../../assets/travelbit-logo.png');
+let cachedLogo: Buffer | null | undefined;
+function getEmailLogo(): Buffer | null {
+  if (cachedLogo !== undefined) return cachedLogo;
+  try {
+    cachedLogo = fs.existsSync(EMAIL_LOGO_PATH) ? fs.readFileSync(EMAIL_LOGO_PATH) : null;
+  } catch {
+    cachedLogo = null;
+  }
+  return cachedLogo;
+}
 
 export function renderTemplate(body: string, vars: Record<string, string | number | null | undefined>): string {
   return body.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k) => (vars[k] === undefined || vars[k] === null ? '' : String(vars[k])));
@@ -130,22 +147,71 @@ export async function sendWhatsAppTemplateToCustomer(
   return logOutbound(customer.id, 'WHATSAPP', text, result, { userId: opts.userId, templateName: opts.templateName ?? waTemplateName, externalTo: to, meta: { ...(opts.meta ?? {}), waTemplate: waTemplateName } });
 }
 
+const EMAIL_BADGE: Record<string, string> = {
+  quotation: 'Tour Quotation',
+  quote_drip_day1: 'Quotation Follow-up',
+  quote_drip_day3: 'Quotation Follow-up',
+  quote_drip_day7: 'Quotation Follow-up',
+  quote_viewed_followup: 'Quotation Update',
+  quote_expiry_reminder: 'Expiry Reminder',
+  welcome_enquiry: 'Welcome',
+  off_hours_reply: 'Enquiry Received',
+  booking_documents: 'Booking Voucher',
+  pretrip_t7: 'Trip Reminder',
+  pretrip_t3: 'Final Voucher',
+  pretrip_t1: 'Driver Details',
+  midtrip_checkin: 'Trip Check-in',
+  payment_reminder: 'Payment Reminder',
+  payment_receipt: 'Payment Receipt',
+  gst_invoice: 'GST Invoice',
+  refund_processed: 'Refund Processed',
+  weather_route_alert: 'Travel Alert',
+  feedback_request: 'Trip Feedback',
+  review_google_invite: 'Thank You',
+  referral_offer: 'Special Offer',
+  wish_birthday: 'Happy Birthday',
+  wish_anniversary: 'Happy Anniversary',
+  yatra_launch: 'Yatra Opening',
+};
+
+export interface EmailTemplateMeta {
+  badge?: string;
+  heading?: string;
+  highlights?: EmailHighlight[];
+  cta?: EmailCta;
+  attachmentNote?: string;
+  footerNote?: string;
+  compact?: boolean;
+}
+
 export async function sendEmailToCustomer(
   customer: { id: string; email: string | null },
   subject: string,
   text: string,
-  opts: { userId?: string; templateName?: string; attachments?: { filename: string; content: Buffer }[]; chatAttachment?: ChatAttachment; meta?: Record<string, unknown> } = {},
+  opts: { userId?: string; templateName?: string; attachments?: { filename: string; content: Buffer }[]; chatAttachment?: ChatAttachment; meta?: Record<string, unknown>; emailMeta?: EmailTemplateMeta } = {},
 ): Promise<OutboundResult> {
   if (!customer.email) throw new Error('Customer has no email address');
   // "Re: …" answers the customer's latest email, so it threads under it in their mailbox
-  const answered = /^re:/i.test(subject)
+  const isReply = /^re:/i.test(subject);
+  const answered = isReply
     ? await prisma.message.findFirst({ where: { direction: 'INBOUND', channel: 'EMAIL', externalId: { startsWith: '<' }, conversation: { customerId: customer.id } }, orderBy: { createdAt: 'desc' }, select: { externalId: true } })
     : null;
   const mailAtts = opts.chatAttachment
     ? [...(opts.attachments ?? []), { filename: opts.chatAttachment.filename, content: opts.chatAttachment.buffer }]
     : opts.attachments;
   const body = text || (opts.chatAttachment ? `[file: ${opts.chatAttachment.filename}]` : '');
-  const result = await sendEmail({ to: customer.email, subject, text: body, attachments: mailAtts, inReplyTo: answered?.externalId ?? undefined, automated: opts.meta?.automation === true });
+  const company = await getSetting('company');
+  const em = opts.emailMeta ?? {};
+  const badge = em.badge ?? (opts.templateName ? EMAIL_BADGE[opts.templateName] : undefined);
+  const compact = em.compact ?? (isReply && !em.highlights?.length && !em.cta && !mailAtts?.length);
+  const attachmentNote = em.attachmentNote ?? (mailAtts?.length ? `Attached: ${mailAtts.map((a) => a.filename).join(', ')}` : undefined);
+  const logoBuf = getEmailLogo();
+  const logoSrc = logoBuf ? `cid:${EMAIL_LOGO_CID}` : undefined;
+  const html = brandedEmailHtml({ subject, text: body, company, logoSrc, badge, heading: em.heading, highlights: em.highlights, cta: em.cta, attachmentNote, footerNote: em.footerNote, compact });
+  const emailAtts = logoBuf
+    ? [...(mailAtts ?? []), { filename: 'travelbit-logo.png', content: logoBuf, cid: EMAIL_LOGO_CID, contentDisposition: 'inline' as const }]
+    : mailAtts;
+  const result = await sendEmail({ to: customer.email, subject, text: body, html, attachments: emailAtts, inReplyTo: answered?.externalId ?? undefined, automated: opts.meta?.automation === true });
   const fileMeta = opts.chatAttachment
     ? { attachments: [{ type: socialMediaKind(opts.chatAttachment.mimeType), url: opts.chatAttachment.localUrl, name: opts.chatAttachment.filename, mimeType: opts.chatAttachment.mimeType }] }
     : opts.attachments

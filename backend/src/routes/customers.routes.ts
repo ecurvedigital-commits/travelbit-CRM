@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { ah, badRequest, notFound, paging } from '../lib/http';
+import { ah, badRequest, HttpError, notFound, paging } from '../lib/http';
 import { requirePermission, can } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { customerScope, assertCustomerAccess } from '../services/scope';
@@ -112,6 +112,10 @@ r.patch(
     if (b.phone !== undefined) {
       const p = b.phone ? normalizePhone(b.phone) : null;
       if (b.phone && !p) throw badRequest('Invalid phone number');
+      if (p && p !== c.phone) {
+        const dup = await prisma.customer.findUnique({ where: { phone: p }, select: { id: true, name: true } });
+        if (dup && dup.id !== c.id) throw new HttpError(409, `Another customer (${dup.name}) already uses phone number ${p}`);
+      }
       data.phone = p;
     }
     if (b.whatsapp !== undefined) data.whatsapp = b.whatsapp ? normalizePhone(b.whatsapp) : null;

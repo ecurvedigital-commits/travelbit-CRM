@@ -99,7 +99,7 @@ r.post(
       const start = new Promise<void>((resolve) => (started = resolve));
       const turn = runTurn(chat.id, me(req), auth(req), req.body.text, started);
       await Promise.race([start, turn]); // a turn that cannot start still fails here, as a normal error
-      turn.catch((e) => logger.debug({ err: (e as Error).message, chatId: chat.id }, 'assistant: background turn failed')); // reported through /live
+      turn.catch((e) => logger.warn({ err: (e as Error).message, chatId: chat.id }, `assistant: background turn failed (${chat.id}): ${(e as Error).message}`)); // reported through /live
       return res.status(202).json(liveTurn(chat.id));
     }
     const out = await runTurn(chat.id, me(req), auth(req), req.body.text);

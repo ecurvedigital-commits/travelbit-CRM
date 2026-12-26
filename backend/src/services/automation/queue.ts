@@ -22,12 +22,13 @@ export interface EnqueueInput {
 
 export const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 
-/** Creates the job unless one with the same key exists. */
+/** Creates the job unless one with the same key exists (ON CONFLICT DO NOTHING – no noisy P2002 log). */
 export async function enqueueScheduledAction(input: EnqueueInput): Promise<{ created: boolean; action: ScheduledAction | null }> {
-  try {
-    const action = await prisma.scheduledAction.create({
-      data: {
-        idempotencyKey: input.key.slice(0, 300),
+  const key = input.key.slice(0, 300);
+  const res = await prisma.scheduledAction.createMany({
+    data: [
+      {
+        idempotencyKey: key,
         actionType: input.actionType,
         entityType: input.entityType,
         entityId: input.entityId,
@@ -36,12 +37,11 @@ export async function enqueueScheduledAction(input: EnqueueInput): Promise<{ cre
         ruleId: input.ruleId ?? null,
         maxAttempts: input.maxAttempts ?? 3,
       },
-    });
-    return { created: true, action };
-  } catch (e) {
-    if (isUniqueViolation(e)) return { created: false, action: await prisma.scheduledAction.findUnique({ where: { idempotencyKey: input.key.slice(0, 300) } }) };
-    throw e;
-  }
+    ],
+    skipDuplicates: true,
+  });
+  const action = await prisma.scheduledAction.findUnique({ where: { idempotencyKey: key } });
+  return { created: res.count > 0, action };
 }
 
 /** Cancels pending jobs of an entity (optionally only some action types / key prefixes). */

@@ -667,6 +667,20 @@ r.post(
                 userId: req.user!.id,
                 templateName: 'quotation',
                 attachments: [uploadedBuf && meta ? { filename: meta.filename, content: uploadedBuf } : { filename: pdf!.filename, content: pdf!.buffer }],
+                emailMeta: {
+                  badge: 'Tour Quotation',
+                  heading: q.title,
+                  highlights: [
+                    { label: 'Reference', value: `${q.code} v${q.version}` },
+                    { label: 'Travellers', value: `${q.adults} Adult${q.adults === 1 ? '' : 's'}${q.children ? `, ${q.children} Child${q.children === 1 ? '' : 'ren'}` : ''}` },
+                    ...(q.travelStart ? [{ label: 'Travel Dates', value: `${q.travelStart.toLocaleDateString('en-IN', { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' })}${q.travelEnd ? ` – ${q.travelEnd.toLocaleDateString('en-IN', { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' })}` : ''}` }] : []),
+                    ...(q.validUntil ? [{ label: 'Valid Until', value: q.validUntil.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }) }] : []),
+                    { label: 'Total Package Cost', value: `₹${num(q.grandTotal).toLocaleString('en-IN')}`, accent: true },
+                  ],
+                  cta: { label: 'View Quotation Online', url: link },
+                  attachmentNote: `Your detailed quotation PDF (${uploadedBuf && meta ? meta.filename : pdf!.filename}) is attached with this email.`,
+                  footerNote: `Prepared for you by ${req.user!.name}`,
+                },
               });
         results[ch] = r2;
         if (r2.sent) sentVia.push(ch);
