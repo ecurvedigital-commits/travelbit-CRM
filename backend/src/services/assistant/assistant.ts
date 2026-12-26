@@ -395,6 +395,7 @@ async function runTool(call: { id: string; name: string; input: unknown }, allow
   const t0 = Date.now();
   try {
     if (tool.kind === 'read') {
+      logger.info({ chatId: ctx.chatId, tool: call.name }, `assistant: lookup ${call.name} start`);
       const r = await internalApi(ctx.authorization, 'GET', tool.request(input).path);
       const ms = Date.now() - t0;
       if (!r.ok) {

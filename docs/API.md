@@ -176,7 +176,7 @@ Chats are private to their owner. The assistant reads and prepares changes throu
 
 **Read tools:** search, enquiries, customers, conversation, bookings, follow-ups, quotations, packages, lookups, dashboard, reports.
 
-**Write tools that run at once:** message customer, send quotation. **Write tools that need confirmation:** create/update enquiry, change status, assign, note, log call, schedule/complete/reschedule follow-up, draft quotations. The assistant has no tools for money: payments, refunds, invoices and vouchers stay manual.
+**Write tools that run at once:** message customer, send quotation. **Write tools that need confirmation:** create/update enquiry, update customer (asks which person first when multiple names match), change status, assign, note, log call, schedule/complete/reschedule follow-up, draft quotations. The assistant has no tools for money: payments, refunds, invoices and vouchers stay manual.
 
 ## Settings – `/api/settings`
 
