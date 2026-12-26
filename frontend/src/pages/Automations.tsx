@@ -668,6 +668,7 @@ function ConfigTab() {
         <Card title="Auto-reply to customer messages">
           <div className="space-y-3">
             {tog('autoReply', 'enabled', 'Reply to every customer message automatically', 'About a minute after a customer writes, on the same channel – no approval. Skipped when a consultant or the welcome message already replied.')}
+            {tog('messenger', 'autoSend', 'Send automatic messages on Facebook Messenger', 'Off: welcome messages, auto-replies and reminders never go out on Facebook. Leads still arrive, and staff can reply from the chat.')}
             {tog('autoReply', 'useAi', 'Write the reply with AI (Gemini)', 'Needs the Gemini key and “Reply suggestions” below. Without AI a short acknowledgement is sent.')}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Max auto-replies per chat per day">
@@ -697,7 +698,7 @@ function ConfigTab() {
         </Card>
       </div>
       {manage && (
-        <div className="sticky bottom-3 flex justify-end">
+        <div className="sticky bottom-3 flex justify-end pr-16">
           <button className="btn-primary shadow-lift" onClick={() => save.mutate(s)} disabled={save.isPending}>
             {save.isPending ? 'Saving…' : 'Save configuration'}
           </button>

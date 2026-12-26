@@ -7,6 +7,7 @@ import { enquiryScope, bookingScope } from '../services/scope';
 import { num, round2, serialize } from '../lib/money';
 import { getSetting } from '../lib/settings';
 import { dateRange, lakhs, pct, responseStats } from '../services/reportMath';
+import { businessDay } from '../services/automation/time';
 
 const r = Router();
 r.use(requirePermission('dashboard.read'));
@@ -21,8 +22,7 @@ r.get(
     const bScope: Prisma.BookingWhereInput = req.user!.permissions.has('booking.read') ? bookingScope(req) : { id: '__none__' };
     const inRange = { gte: start, lte: end };
     const { firstResponseSlaMinutes } = await getSetting('sales');
-    const today0 = new Date(new Date().setHours(0, 0, 0, 0));
-    const today1 = new Date(new Date().setHours(23, 59, 59, 999));
+    const { start: today0, end: today1 } = businessDay();
     const week = new Date(today0.getTime() + 7 * 86_400_000);
 
     const [

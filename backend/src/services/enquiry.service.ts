@@ -104,8 +104,8 @@ export async function findOrCreateCustomer(
 }
 
 /** Fast lookup for the Meta 24-hour window (the latest inbound message stays the source of truth). */
-async function touchInbound(customerId: string) {
-  await prisma.customer.update({ where: { id: customerId }, data: { lastInboundAt: new Date() } }).catch(() => undefined);
+async function touchInbound(customerId: string, at = new Date()) {
+  await prisma.customer.update({ where: { id: customerId }, data: { lastInboundAt: at } }).catch(() => undefined);
 }
 
 export interface CreateEnquiryResult {
@@ -116,7 +116,10 @@ export interface CreateEnquiryResult {
 }
 
 /** Inbound message that opened a chat enquiry: lets the welcome reply use the 24-hour window. */
-type InboundHint = { channel: 'WHATSAPP' | 'EMAIL' | 'INSTAGRAM' | 'MESSENGER'; at: Date };
+export type ChatChannel = 'WHATSAPP' | 'EMAIL' | 'INSTAGRAM' | 'MESSENGER';
+type InboundHint = { channel: ChatChannel; at: Date };
+/** A message older than this came in with a sync: the lead is recorded, but nobody is greeted or alerted. */
+const LIVE_MS = 3_600_000;
 
 async function onNewEnquiry(enquiryId: string, inbound?: InboundHint) {
   const e = await prisma.enquiry.findUnique({
@@ -401,17 +404,20 @@ async function createChatEnquiry<C extends { id: string }>(
   customer: C,
   created: boolean,
   text: string,
-  opts: { source: EnquirySource; formName: string; via: string; channel: InboundHint['channel'] },
+  opts: { source: EnquirySource; formName: string; via: string; channel: ChatChannel; /** when the customer wrote (default: now) */ at?: Date },
 ) {
   const destinationSlug = (await import('./formMapping')).detectDestination(text);
   const destination = destinationSlug ? await prisma.destination.findUnique({ where: { slug: destinationSlug } }) : null;
   const pkg = await matchPackage(text.match(/booking the (.+?) package/i)?.[1], destination?.id);
   const code = await nextEnquiryCode();
   const assignedToId = await pickAssignee(destination?.id);
+  const at = opts.at ?? new Date();
+  const old = Date.now() - at.getTime() > LIVE_MS;
   const e = await prisma.enquiry.create({
     data: {
       code,
       customerId: customer.id,
+      ...(old ? { createdAt: at } : {}),
       source: opts.source,
       formName: opts.formName,
       destinationId: destination?.id ?? pkg?.destinationId,
@@ -423,8 +429,20 @@ async function createChatEnquiry<C extends { id: string }>(
     },
   });
   await logActivity({ type: 'CREATED', title: created ? `New contact messaged on ${opts.via}` : `Customer messaged on ${opts.via}`, enquiryId: e.id, customerId: customer.id });
-  await onNewEnquiry(e.id, { channel: opts.channel, at: new Date() });
+  if (old) emitToStaff('inbox:message', {}); // refreshes open screens only
+  else await onNewEnquiry(e.id, { channel: opts.channel, at });
   return { customer, enquiryId: e.id, createdEnquiry: true };
+}
+
+const CHAT_LEAD: Record<ChatChannel, { source: EnquirySource; formName: string; via: string }> = {
+  WHATSAPP: { source: 'WHATSAPP', formName: 'WhatsApp chat', via: 'WhatsApp' },
+  EMAIL: { source: 'EMAIL', formName: 'Email', via: 'email' },
+  INSTAGRAM: { source: 'INSTAGRAM', formName: 'Instagram DM', via: 'Instagram' },
+  MESSENGER: { source: 'FACEBOOK', formName: 'Messenger chat', via: 'Facebook Messenger' },
+};
+/** A lead for a chat that is already in the CRM. Always silent: the customer wrote before now. */
+export async function openLeadFromHistory(customerId: string, channel: ChatChannel, text: string, at: Date) {
+  return createChatEnquiry({ id: customerId }, false, text, { ...CHAT_LEAD[channel], channel, at: new Date(Math.min(at.getTime(), Date.now() - LIVE_MS - 1000)) });
 }
 
 /**
@@ -432,7 +450,7 @@ async function createChatEnquiry<C extends { id: string }>(
  * conversation), so the same person always lands on the same customer; they have no phone
  * number until staff add one.
  */
-export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', senderId: string, name: string | undefined, text: string): Promise<InboundResult<Customer> | null> {
+export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', senderId: string, name: string | undefined, text: string, at?: Date): Promise<InboundResult<Customer> | null> {
   const via = channel === 'INSTAGRAM' ? 'Instagram' : 'Facebook Messenger';
   const existing = await prisma.conversation.findFirst({ where: { channel, externalId: senderId }, include: { customer: true }, orderBy: { createdAt: 'asc' } });
   let customer = existing?.customer ?? null;
@@ -445,14 +463,14 @@ export async function handleInboundSocial(channel: 'MESSENGER' | 'INSTAGRAM', se
     customer = await prisma.customer.create({ data: { name: name || `${channel === 'INSTAGRAM' ? 'Instagram' : 'Facebook'} contact`, tags: [channel === 'INSTAGRAM' ? 'instagram' : 'facebook'] } });
     created = true;
   }
-  await touchInbound(customer.id);
+  await touchInbound(customer.id, at);
   const open = await prisma.enquiry.findFirst({
     where: { customerId: customer.id, status: { in: [...OPEN_STATUSES] }, deletedAt: null },
     orderBy: { createdAt: 'desc' },
   });
   if (open) return { customer, enquiryId: open.id, createdEnquiry: false };
   if (kind === 'chat') return { customer, enquiryId: null, createdEnquiry: false };
-  return createChatEnquiry(customer, created, text, { source: channel === 'INSTAGRAM' ? 'INSTAGRAM' : 'FACEBOOK', formName: channel === 'INSTAGRAM' ? 'Instagram DM' : 'Messenger chat', via, channel });
+  return createChatEnquiry(customer, created, text, { source: channel === 'INSTAGRAM' ? 'INSTAGRAM' : 'FACEBOOK', formName: channel === 'INSTAGRAM' ? 'Instagram DM' : 'Messenger chat', via, channel, at });
 }
 
 /**

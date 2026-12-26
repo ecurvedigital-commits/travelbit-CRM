@@ -42,7 +42,7 @@ const lead = (phone: string) => prisma.enquiry.findMany({ where: { customer: { p
 const names = async (path: string) => {
   const r = await request(app).get(path).set(auth(token));
   expect(r.status).toBe(200);
-  return { names: r.body.items.map((i: { customer: { name: string } }) => i.customer.name) as string[], others: r.body.others as number };
+  return { names: r.body.items.map((i: { customer: { name: string } }) => i.customer.name) as string[] };
 };
 
 beforeAll(async () => {
@@ -126,10 +126,48 @@ describe('only genuine leads', () => {
     expect(main.names).toEqual(expect.arrayContaining(['Real', 'Worked', 'Shivam']));
     expect(main.names).not.toContain('Promo');
     expect(main.names).not.toContain('Just Hi');
-    expect(main.others).toBe(2);
-    expect((await names('/api/inbox/contacts?tab=all&show=other')).names.sort()).toEqual(['Just Hi', 'Promo']);
+    // not listed, but a search still finds them
+    expect((await names('/api/inbox/contacts?tab=all&q=Just Hi')).names).toEqual(['Just Hi']);
+    expect((await names('/api/inbox/contacts?tab=all&q=Promo')).names).toEqual(['Promo']);
     expect((await names('/api/enquiries')).names).not.toContain('Promo');
     expect((await names('/api/enquiries?status=INVALID')).names).toEqual(['Promo']);
     expect(await Q.handleInboundEmail('promo@example.com', 'Promo', 'Goa again', 'offer', { bulk: true })).toBeNull();
+  });
+
+  it('hidden customers who had asked something become leads again, silently; promotions and staff decisions stay', async () => {
+    const chat = async (name: string, channel: 'MESSENGER' | 'EMAIL', bodies: string[], invalid?: string) => {
+      const c = await prisma.customer.create({ data: { name } });
+      const conv = await prisma.conversation.create({ data: { customerId: c.id, channel, externalId: `h-${name}` } });
+      for (const [i, body] of bodies.entries()) await prisma.message.create({ data: { conversationId: conv.id, direction: 'INBOUND', channel, body, status: 'RECEIVED', createdAt: new Date(Date.now() - (50 - i) * 3_600_000) } });
+      if (invalid) await prisma.enquiry.create({ data: { code: `H-${name}`, source: 'EMAIL', customerId: c.id, status: 'INVALID', lostNote: invalid } });
+      return c.id;
+    };
+    const auto = 'Not a customer enquiry: x';
+    const asked = await chat('HAsked', 'MESSENGER', ['Hi', 'Sir 5 logo ke liye batao', 'ok']);
+    const greeting = await chat('HGreeting', 'MESSENGER', ['Hello sir']);
+    const mail = await chat('HMail', 'EMAIL', ['Trip\n\nWe are looking for a Kerala tour package for 4 adults'], auto);
+    const promo = await chat('HPromo', 'EMAIL', ['Goa hotel package, best price. Unsubscribe'], auto);
+    const staff = await chat('HStaff', 'EMAIL', ['We want a Kerala tour package'], 'wrong number');
+    const { reviewHiddenChats } = await import('../../src/integrations/hiddenChatReview');
+    let n = 0;
+    for (let i = 0; i < 3; i++) n += await reviewHiddenChats();
+    expect(n).toBeGreaterThanOrEqual(2);
+    const st = async (customerId: string) => (await prisma.enquiry.findMany({ where: { customerId } })).map((e) => e.status);
+    expect([await st(asked), await st(greeting), await st(mail), await st(promo), await st(staff)]).toEqual([['NEW'], [], ['NEW'], ['INVALID'], ['INVALID']]);
+    const e = await prisma.enquiry.findFirstOrThrow({ where: { customerId: asked } });
+    expect(e).toMatchObject({ source: 'FACEBOOK', specialRequirements: 'Sir 5 logo ke liye batao' });
+    const A = await import('../../src/services/automation');
+    await A.drainAutomations();
+    expect(await prisma.automationRun.count({ where: { entityId: e.id } })).toBe(0); // nobody is messaged
+  });
+
+  it('no automatic message goes out on Facebook while it is switched off', async () => {
+    const c = await prisma.customer.create({ data: { name: 'FB Person' } });
+    const conv = await prisma.conversation.create({ data: { customerId: c.id, channel: 'MESSENGER', externalId: 'fb-1' } });
+    await prisma.message.create({ data: { conversationId: conv.id, direction: 'INBOUND', channel: 'MESSENGER', body: 'Kedarnath price?', status: 'RECEIVED' } });
+    const { deliverToCustomer } = await import('../../src/services/automation/deliver');
+    const r = await deliverToCustomer({ customerId: c.id, text: 'Hello', channels: ['MESSENGER'], category: 'SERVICE', respectQuietHours: false, vars: {}, dryRun: false });
+    expect(r).toMatchObject({ status: 'SKIPPED', code: 'PAUSED' });
+    expect(await prisma.message.count({ where: { conversationId: conv.id, direction: 'OUTBOUND' } })).toBe(0); // no "Not sent" bubble either
   });
 });

@@ -18,6 +18,7 @@ import { logCallOrNote, markFirstResponse, renderTemplate, sendWhatsAppToCustome
 import { emitToStaff } from '../lib/socket';
 import { analyzeEnquiry } from '../services/automation/workflows/ai';
 import { aiStatus } from '../services/automation/gemini';
+import { businessDay } from '../services/automation/time';
 
 const r = Router();
 r.use(requirePermission('enquiry.read.all', 'enquiry.read.own'));
@@ -91,10 +92,8 @@ function buildWhere(req: import('express').Request, q: z.infer<typeof listQuery>
   if (q.utmCampaign) and.push({ utmCampaign: q.utmCampaign });
   if (q.from) and.push({ createdAt: { gte: istDayStart(q.from) } });
   if (q.to) and.push({ createdAt: { lte: new Date(istDayStart(q.to).getTime() + 86_399_999) } });
-  const now = new Date();
-  const endOfDay = new Date(now);
-  endOfDay.setHours(23, 59, 59, 999);
-  if (q.followUp === 'today') and.push({ nextFollowUpAt: { gte: new Date(now.setHours(0, 0, 0, 0)), lte: endOfDay } });
+  const today = businessDay();
+  if (q.followUp === 'today') and.push({ nextFollowUpAt: { gte: today.start, lte: today.end } });
   if (q.followUp === 'overdue') and.push({ nextFollowUpAt: { lt: new Date() }, status: { in: [...OPEN_STATUSES] } });
   if (q.followUp === 'none') and.push({ nextFollowUpAt: null, status: { in: [...OPEN_STATUSES] } });
   return { AND: and };

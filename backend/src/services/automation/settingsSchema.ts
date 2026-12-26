@@ -56,6 +56,7 @@ export const automationSettingsSchema = z
         channels: z.array(z.enum(['EMAIL', 'WHATSAPP'])).min(1).max(2),
       })
       .partial(),
+    messenger: z.object({ autoSend: z.boolean() }).partial(),
     autoReply: z
       .object({
         enabled: z.boolean(),

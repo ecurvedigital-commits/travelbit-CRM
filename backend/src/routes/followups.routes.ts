@@ -9,6 +9,7 @@ import { assertEnquiryAccess, assertBookingAccess } from '../services/scope';
 import { logActivity, notify } from '../lib/audit';
 import { followUpUpload } from '../middleware/upload';
 import { storeChatFile, storedFiles, type StoredFile } from '../services/chatFiles';
+import { businessDay } from '../services/automation/time';
 import { scheduleFollowUpSend, sendFollowUp, syncNextFollowUp as syncNext } from '../services/automation/workflows/followups';
 
 const r = Router();
@@ -48,11 +49,7 @@ r.get(
   '/',
   ah(async (req, res) => {
     const tab = (req.query.tab as string) || 'today';
-    const now = new Date();
-    const sod = new Date(now);
-    sod.setHours(0, 0, 0, 0);
-    const eod = new Date(now);
-    eod.setHours(23, 59, 59, 999);
+    const { start: sod, end: eod } = businessDay();
     const mine = !can(req, 'enquiry.read.all') || req.query.mine === 'true';
     const base: Prisma.FollowUpWhereInput = {
       ...(mine ? { assignedToId: req.user!.id } : req.query.assignedToId ? { assignedToId: String(req.query.assignedToId) } : {}),

@@ -257,6 +257,7 @@ registerWorkflow('autoReply', async (_p, ctx) => {
   if (!msg || msg.direction !== 'INBOUND') return { status: 'SKIPPED', summary: 'Message not found' };
   const ch = msg.conversation.channel;
   if (!['WHATSAPP', 'EMAIL', 'INSTAGRAM', 'MESSENGER'].includes(ch)) return { status: 'SKIPPED', summary: `No auto-reply on ${ch.toLowerCase()}` };
+  if (ch === 'MESSENGER' && !a.messenger.autoSend) return { status: 'SKIPPED', summary: 'Automatic Facebook messages are switched off' };
   if (ch === 'EMAIL') {
     const c = await prisma.customer.findUnique({ where: { id: msg.conversation.customerId }, select: { email: true } });
     if (c?.email && /(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications?@)/i.test(c.email)) return { status: 'SKIPPED', summary: 'Automated sender – no auto-reply (avoids reply loops)' };

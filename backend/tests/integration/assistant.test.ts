@@ -120,7 +120,7 @@ describe('Claude CRM assistant', () => {
     expect(first.tools!.every((t) => (t as { strict?: boolean }).strict === true)).toBe(true);
     expect(first.tools!.some((t) => (t as { name: string }).name === 'run_report')).toBe(false); // no report.read for consultants
     expect(first.fallbacks).toBe('default');
-    expect(first.output_config?.effort).toBe('medium');
+    expect(first.output_config?.effort).toBe('low');
 
     const view = await request(app).get(`/api/assistant/chats/${chatId}`).set(auth(T.C1));
     expect(view.body.items.map((i: { role: string }) => i.role)).toEqual(['user', 'assistant']);
@@ -272,6 +272,76 @@ describe('Claude CRM assistant', () => {
       return msg([text('One lead.')], 'end_turn');
     });
     expect((await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'leads' })).status).toBe(200);
+  });
+
+  it('a stalled Claude call is asked again once; a second stall ends the turn with an error', async () => {
+    const chatId = await newChat(T.C1);
+    const hang = (signal?: AbortSignal) => new Promise<never>((_r, reject) => signal!.addEventListener('abort', () => reject(new Error('aborted'))));
+    let calls = 0;
+    S.__setAssistantStallMs(100);
+    try {
+      S.__setAssistantTransport(async (_b, opts) => {
+        if (++calls === 1) {
+          opts?.onText?.('Half an ans');
+          return hang(opts?.signal);
+        }
+        return msg([text('Full answer.')], 'end_turn');
+      });
+      const send = () => request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'hi' });
+      const ok = await send();
+      expect(ok.status).toBe(200);
+      expect(ok.body.reply).toBe('Full answer.');
+      expect(calls).toBe(2);
+      calls = 0;
+      S.__setAssistantTransport(async (_b, opts) => {
+        calls++;
+        return hang(opts?.signal);
+      });
+      const bad = await send();
+      expect(bad.status).toBe(504);
+      expect(calls).toBe(2);
+    } finally {
+      S.__setAssistantStallMs(null);
+    }
+  });
+
+  it('today’s follow-ups go to Claude as short rows with IST times, by the Indian calendar day', async () => {
+    const { businessDay } = await import('../../src/services/automation/time');
+    const { start, end } = businessDay();
+    // 00:10 and 23:50 IST are "today" whatever time zone the server runs in; one minute before midnight is not
+    const add = (title: string, dueAt: Date) => prisma.followUp.create({ data: { title, dueAt, type: 'CALL', enquiryId: E.mine.id, customerId: E.mine.customerId, assignedToId: U.C1.id, attachments: [{ name: 'secret-file.pdf' }] } });
+    await add('early', new Date(start.getTime() + 600_000));
+    await add('late', new Date(end.getTime() - 600_000));
+    await add('yesterday', new Date(start.getTime() - 60_000));
+    const chatId = await newChat(T.C1);
+    S.__setAssistantTransport(async (body) => {
+      const [r] = lastResults(body);
+      if (!r) return msg([toolUse('tu_fu', 'list_follow_ups', { tab: 'today' })], 'tool_use');
+      const d = JSON.parse(String(r.content));
+      expect(d.items.map((i: { title: string }) => i.title)).toEqual(['early', 'late']);
+      expect(d.items[0].due).toMatch(/12:10 am IST$/i);
+      expect(d.items[0].enquiry.code).toBe(E.mine.code);
+      expect(d.items[0].customer.name).toBe('Ravi mine');
+      expect(String(r.content)).not.toContain('secret-file');
+      return msg([text('Two calls.')], 'end_turn');
+    });
+    const res = await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'What are my follow-ups today?' });
+    expect(res.status).toBe(200);
+    expect(res.body.reply).toBe('Two calls.');
+  });
+
+  it('a long conversation reaches Claude with its latest messages', async () => {
+    const conv = await prisma.conversation.create({ data: { customerId: E.mine.customerId!, channel: 'WHATSAPP' } });
+    await prisma.message.createMany({ data: Array.from({ length: 60 }, (_v, i) => ({ conversationId: conv.id, direction: 'INBOUND' as const, channel: 'WHATSAPP' as const, status: 'DELIVERED' as const, body: `line-${i}.`, createdAt: new Date(Date.now() - (60 - i) * 60_000) })) });
+    const chatId = await newChat(T.C1);
+    S.__setAssistantTransport(async (body) => {
+      const [r] = lastResults(body);
+      if (!r) return msg([toolUse('tu_c', 'get_customer_conversation', { customerId: E.mine.customerId })], 'tool_use');
+      expect(String(r.content)).toContain('line-59.');
+      expect(String(r.content)).not.toContain('line-0.');
+      return msg([text('Read.')], 'end_turn');
+    });
+    expect((await request(app).post(`/api/assistant/chats/${chatId}/messages`).set(auth(T.C1)).send({ text: 'what did he write?' })).status).toBe(200);
   });
 
   it('reports when no Claude key is configured', async () => {

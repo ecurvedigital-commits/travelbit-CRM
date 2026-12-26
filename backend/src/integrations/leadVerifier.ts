@@ -48,6 +48,32 @@ const TRAVEL_INTENT =
 const ENQUIRY_PHRASE =
   /\b(how\s*much|rate|rates|details?|price|charges?|fees?|want\s*to\s*(?:go|book|visit|travel)|planning|need\s*(?:a|info|details)|call\s*me|contact|number|dates?|family|couple|person|batao|kitna|kitne|chahiye|bhejo|jankari)\b/i;
 
+const GREETING = /\b(hi+|hello+|hey+|hlo|helo|namaste|namaskar|good\s*(?:morning|afternoon|evening|night)|sir|madam|mam|ji|jai\s*(?:shree|shri|sri)?\s*\w+)\b/gi;
+/** Asking us something, in English, Hinglish or Hindi – also when no destination is named. */
+const ASKS =
+  /\?|\b(kya|kaise|kab|kaha|kahan|kaun|konsa|kaunsa|kis|bata(?:o|iye|yen|ye|do)|btao|btaye|bhej(?:o|iye|do|dijiye)|chahiy?e|jana\s+h(?:ai|e)|jaana\s+hai|ghumn[ae]|milega|please\s+(?:tell|share|send|provide|suggest|let)|pls\s+(?:tell|share|send)|tell\s+me|can\s+(?:you|i|we)|could\s+you|do\s+you|is\s+there|are\s+there|available|availability|looking\s+for|interested|information|info|enquiry|inquiry|query|(?:i|we)\s+(?:want|need|would\s+like))\b|क्या|कैसे|कब|कहाँ|कहां|कितन|बताओ|बताइ|बताएं|चाहिए|जानकारी|भेज|जाना/i;
+/** Not a trip: people looking for work, or small talk. */
+const OFF_TOPIC = /\b(job|jobs|vacanc(?:y|ies)|hiring|resume|cv|internship|naukri|salary)\b/i;
+const SMALL_TALK = /^\W*(how\s+(are|r)\s+(you|u)|kaise\s+(ho|hai|hain)(\s+aap)?|kya\s+haal(\s+(hai|chaal))?|who\s+(are|r|is)\s+(you|this|u)|aap\s+kaun(\s+(ho|hai|hain))?|what'?s\s*up)\W*$/i;
+/** Someone offering rooms, cars or services to us. */
+const OFFERS_US = /\b(we\s+(?:provide|offer|supply|deal)|we\s+(?:have|own|run)\s+(?:an?\s+|our\s+)?(?:own\s+)?(?:hotels?|rooms?|resort|homestay|camps?|cabs?|fleet)|our\s+(?:hotels?|resort|property|company|agency|services?|fleet))\b/i;
+/** A mail in which the writer wants a trip themselves; hotels also write "Goa hotel, best price". */
+const BUYER_MAIL =
+  /\b((?:i|we)(?:'m|'re|\s+am|\s+are)?\s+(?:want|need|looking|planning|interested|would\s+like|plan|wish)|(?:share|send|provide|need|want)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|your\s+)?(?:best\s+)?(?:price|quotation|quote|itinerary|details?|cost|package)|(?:for|hum|we\s+are)\s+\d+\s*(?:people|persons?|adults?|pax|members?|log)|chahiy?e|jana\s+hai|kitna|kitne)\b/i;
+
+function asksUs(text: string) {
+  const rest = text.replace(GREETING, ' ').trim();
+  return /\p{L}{2,}/u.test(rest) && !SMALL_TALK.test(rest) && !OFF_TOPIC.test(rest) && ASKS.test(rest);
+}
+
+/** Certainly a customer: no AI needed, and no AI may hide them. */
+export function isClearCustomer(input: LeadCheckInput): boolean {
+  const combined = `${input.subject ?? ''}\n${input.text ?? ''}`.trim();
+  if (B2B_VENDOR.test(combined) || SELLER.test(combined) || OFFERS_US.test(combined) || OFF_TOPIC.test(combined)) return false;
+  if (!builtinLeadFilter(input).valid) return false;
+  return input.channel !== 'EMAIL' || BUYER_MAIL.test(combined);
+}
+
 export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
   const email = (input.email || '').trim();
   const subject = (input.subject || '').trim();
@@ -78,7 +104,7 @@ export function builtinLeadFilter(input: LeadCheckInput): LeadCheckResult {
   if (/^\[(ig_reel|story_mention|sticker|like|share|thumbs_up|attachment|message)\]$/i.test(text) || /^(instagram|messenger) chat$/i.test(text)) {
     return { valid: false, reason: 'Non-lead media/reel share', via: 'builtin', spam: true };
   }
-  if (travel || ENQUIRY_PHRASE.test(combined)) {
+  if (travel || ENQUIRY_PHRASE.test(combined) || asksUs(combined)) {
     return { valid: true, reason: 'Potential travel enquiry', via: 'builtin' };
   }
   return { valid: false, reason: 'No travel or enquiry intent detected', via: 'builtin' };
@@ -137,6 +163,7 @@ export async function verifyPotentialLead(input: LeadCheckInput): Promise<LeadCh
         return { valid, reason: data.reason || (valid ? 'Verified by FastAPI/n8n' : 'Rejected by FastAPI/n8n'), via: 'fastapi_n8n' };
       }
     }
+    if (isClearCustomer(input)) return builtinLeadFilter(input);
     const geminiKey = creds?.config.geminiApiKey?.trim();
     if (geminiKey && creds?.status === 'CONNECTED') {
       const ai = await verifyWithGemini(input);

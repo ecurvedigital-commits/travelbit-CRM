@@ -11,7 +11,7 @@ import { api } from '../services/api';
 import { Avatar, Logo } from '../components/ui';
 import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } from '../components/ChannelIcons';
 import { QuickAddEnquiry } from '../components/QuickAddEnquiry';
-import { AssistantPanel } from '../components/AssistantPanel';
+import { AssistantLauncher, AssistantPanel } from '../components/AssistantPanel';
 import { ago } from '../utils/format';
 
 interface NavItem {
@@ -183,6 +183,7 @@ export default function AppLayout() {
         </button>
       )}
       <QuickAddEnquiry open={quickAdd} onClose={() => setQuickAdd(false)} />
+      {can('assistant.use') && !assistantOpen && <AssistantLauncher onOpen={() => setAssistantOpen(true)} aboveQuickAdd={can('enquiry.create')} inInbox={loc.pathname.startsWith('/inbox')} />}
       {can('assistant.use') && <AssistantPanel open={assistantOpen} onClose={closeAssistant} />}
     </div>
   );

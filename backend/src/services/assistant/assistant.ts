@@ -25,7 +25,13 @@ type ToolResult = Anthropic.Beta.BetaToolResultBlockParam;
 export const DEFAULT_MODEL = 'claude-opus-5-6';
 const MAX_STEPS = 12; // model calls per user message
 const MAX_TOKENS = 16_000;
-const TURN_DEADLINE_MS = 5 * 60_000; // no new or ongoing Claude call beyond this, so a stuck turn cannot block the chat
+const TURN_DEADLINE_MS = 3 * 60_000; // no new or ongoing Claude call beyond this, so a stuck turn cannot block the chat
+const STALL_MS = 45_000; // a Claude call that sends nothing for this long is dropped and asked once more
+let stallMs = STALL_MS;
+/** Tests only. */
+export const __setAssistantStallMs = (ms: number | null) => {
+  stallMs = ms ?? STALL_MS;
+};
 
 export interface AssistantUser {
   id: string;
@@ -37,6 +43,8 @@ export interface AssistantUser {
 /* ───────── client ───────── */
 interface CreateOptions {
   onText?: (delta: string) => void;
+  /** anything arrived from Claude, visible or not */
+  onActivity?: () => void;
   signal?: AbortSignal;
 }
 type CreateFn = (body: Anthropic.Beta.MessageCreateParamsNonStreaming, opts?: CreateOptions) => Promise<Anthropic.Beta.BetaMessage>;
@@ -72,12 +80,14 @@ export async function assistantConfig(): Promise<{ ok: true; model: string; crea
     create: (body, opts) => {
       const stream = client!.beta.messages.stream(body, { signal: opts?.signal });
       if (opts?.onText) stream.on('text', opts.onText);
+      if (opts?.onActivity) stream.on('streamEvent', opts.onActivity);
       return stream.finalMessage();
     },
   };
 }
 
-/** Request settings shared by every turn: adaptive thinking (default on this model), medium effort,
+/** Request settings shared by every turn: adaptive thinking (default on this model), low effort
+ *  (short lookups in a live chat: deeper thinking mostly adds waiting),
  *  server-side refusal fallback, automatic prompt caching. */
 function requestBody(model: string, system: Anthropic.Beta.BetaTextBlockParam[], tools: Anthropic.Beta.BetaTool[], messages: MessageParam[]): Anthropic.Beta.MessageCreateParamsNonStreaming {
   return {
@@ -87,7 +97,7 @@ function requestBody(model: string, system: Anthropic.Beta.BetaTextBlockParam[],
     tools,
     tool_choice: { type: 'auto' },
     messages,
-    output_config: { effort: 'medium' },
+    output_config: { effort: 'low' },
     cache_control: { type: 'ephemeral' },
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
@@ -180,7 +190,7 @@ export const liveTurn = (chatId: string): LiveTurn => live.get(chatId) ?? { runn
 
 /** Sent with each user turn, not in SYSTEM_PROMPT: changing the system prompt or the tools would invalidate the
  *  thinking blocks stored in existing chats. */
-const LIST_STYLE = 'Lists: one short line per record. With more than 10 matches, show the 10 most relevant, give the total and offer the rest, unless the user asked for all of them.';
+const LIST_STYLE = 'Lists: one short line per record. With more than 10 matches, show the 10 most relevant, give the total and offer the rest, unless the user asked for all of them.\nSpeed: the user is waiting in a chat popup. Look up only what the question needs, make independent lookups in the same step, and answer as soon as you have the data.';
 
 export interface TurnResult {
   reply: string;
@@ -217,20 +227,37 @@ export async function runTurn(chatId: string, user: AssistantUser, authorization
     live.set(chatId, state);
     onStarted?.();
     /** One Claude call: streams its text into the live state and logs how long it took. */
-    const ask = async (step: number, msgs: MessageParam[]) => {
+    const ask = async (step: number, msgs: MessageParam[], retried = false): Promise<Anthropic.Beta.BetaMessage> => {
       const before = state.reply;
       const t0 = Date.now();
+      const stall = new AbortController();
+      let timer = setTimeout(() => stall.abort(), stallMs);
+      const alive = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => stall.abort(), stallMs);
+      };
       let firstTextMs: number | null = null;
       const res = await cfg.create(requestBody(chat.model || cfg.model, system, toolDefs, msgs), {
-        signal: deadline,
+        signal: AbortSignal.any([deadline, stall.signal]),
+        onActivity: alive,
         onText: (delta) => {
+          alive();
           if (firstTextMs === null) {
             firstTextMs = Date.now() - t0;
             if (before) state.reply += '\n\n';
           }
           state.reply += delta;
         },
-      });
+      })
+        .catch((e: unknown) => {
+          if (!stall.signal.aborted || deadline.aborted) throw e;
+          state.reply = before;
+          logger.warn({ chatId, step, ms: Date.now() - t0, retried }, 'assistant: Claude call stalled');
+          if (retried) throw new HttpError(504, 'Claude is not responding right now – please try again in a minute');
+          return null; // nothing was run or saved by this call, so it can simply be asked again
+        })
+        .finally(() => clearTimeout(timer));
+      if (!res) return ask(step, msgs, true);
       logger.info(
         { chatId, step, ms: Date.now() - t0, firstTextMs, stop: res.stop_reason, input: res.usage.input_tokens, cacheRead: res.usage.cache_read_input_tokens, cacheWrite: res.usage.cache_creation_input_tokens, output: res.usage.output_tokens },
         'assistant: Claude call',

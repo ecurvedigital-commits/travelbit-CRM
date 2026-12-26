@@ -139,6 +139,11 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
   for (const channel of [...new Set(input.channels)]) {
     const skip = (code: string, reason: string, fallbackUrl?: string) => attempts.push({ channel, status: 'SKIPPED', code, reason, fallbackUrl });
 
+    if (channel === 'MESSENGER' && !a.messenger.autoSend) {
+      skip('PAUSED', 'Automatic Facebook messages are switched off (Automations → Settings)');
+      continue;
+    }
+
     // Rate caps (global WhatsApp cap only applies to WhatsApp)
     const capped = rateDeferral({
       category: input.category,

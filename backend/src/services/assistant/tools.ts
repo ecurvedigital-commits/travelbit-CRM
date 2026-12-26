@@ -79,6 +79,55 @@ const leadRow = (e: Record<string, any>) => ({
   assignedTo: e.assignedTo?.name,
 });
 
+/** Times reach Claude already in IST, so it neither converts them nor gets them wrong. */
+const istTime = (v: unknown) => {
+  const d = new Date(String(v));
+  return v && !Number.isNaN(d.getTime()) ? `${d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} IST` : undefined;
+};
+const cut = (v: unknown, max: number) => (typeof v === 'string' && v.length > max ? `${v.slice(0, max)}…` : v);
+
+const followUpRow = (f: Record<string, any>) => {
+  const c = f.customer ?? f.enquiry?.customer;
+  return {
+    ...pick(f, ['id', 'type', 'title', 'status', 'sendError']),
+    due: istTime(f.dueAt),
+    notes: cut(f.notes, 300),
+    outcome: cut(f.outcome, 300),
+    completed: istTime(f.completedAt),
+    rescheduled: f.rescheduleCount || undefined,
+    sendsAutomatically: f.autoSend || undefined,
+    message: cut(f.message, 300),
+    customer: c ? pick(c, ['id', 'name', 'phone']) : undefined,
+    enquiry: f.enquiry ? pick(f.enquiry, ['id', 'code', 'status', 'packageInterest']) : undefined,
+    booking: f.booking ? pick(f.booking, ['id', 'code', 'title']) : undefined,
+    assignedTo: f.assignedTo?.name,
+  };
+};
+
+const bookingRow = (b: Record<string, any>) => ({
+  ...pick(b, ['id', 'code', 'title', 'status', 'paymentStatus', 'startDate', 'endDate', 'paxCount', 'totalAmount', 'paidAmount', 'balanceAmount', 'balanceDueDate', 'enquiryId']),
+  customer: b.customer ? pick(b.customer, ['id', 'name', 'phone']) : undefined,
+  consultant: b.consultant?.name,
+  operations: b.opsUser?.name,
+});
+
+/** Itinerary, terms and cost breakdown stay out; get_quotation has them. */
+const quotationRow = (q: Record<string, any>) => ({
+  ...pick(q, ['id', 'code', 'version', 'title', 'status', 'approvalStatus', 'travelStart', 'travelEnd', 'adults', 'children', 'grandTotal', 'discountPct', 'validUntil', 'sentAt', 'viewedAt', 'viewCount', 'createdAt', 'enquiryId']),
+  enquiry: q.enquiry?.code,
+  customer: q.enquiry?.customer?.name,
+  createdBy: q.createdBy?.name,
+});
+
+const messageRow = (m: Record<string, any>) => ({
+  ...pick(m, ['direction', 'channel', 'status', 'subject', 'templateName', 'error']),
+  at: istTime(m.createdAt),
+  body: cut(m.body, 1500),
+  attachment: m.mediaUrl ? true : undefined,
+  sentBy: m.sentBy?.name,
+});
+const CONVERSATION_MESSAGES = 25;
+
 export const TOOLS: CrmTool[] = [
   // ─────────────── read ───────────────
   {
@@ -141,6 +190,11 @@ export const TOOLS: CrmTool[] = [
     validate: z.object({ customerId: z.string().min(1) }),
     perms: ['inbox.use'],
     request: (i) => ({ path: `/inbox/customers/${id(i.customerId)}/thread` }),
+    // the thread is oldest first: keep its end, which is what a reply has to answer
+    shape: (d) =>
+      Array.isArray(d?.messages)
+        ? { customer: d.customer, serviceWindow: d.serviceWindow, olderMessagesNotShown: Math.max(0, d.messages.length - CONVERSATION_MESSAGES) || undefined, messages: d.messages.slice(-CONVERSATION_MESSAGES).map(messageRow) }
+        : d,
   },
   {
     kind: 'read',
@@ -184,6 +238,7 @@ export const TOOLS: CrmTool[] = [
     }),
     perms: ['booking.read'],
     request: (i) => ({ path: `/bookings${qs({ q: i.query, status: i.status, paymentStatus: i.paymentStatus, outstanding: i.outstanding ? 'true' : undefined, from: i.from, to: i.to, page: i.page, pageSize: 25 })}` }),
+    shape: (d) => (Array.isArray(d?.items) ? { ...d, items: d.items.map(bookingRow) } : d),
   },
   {
     kind: 'read',
@@ -202,6 +257,7 @@ export const TOOLS: CrmTool[] = [
     validate: z.object({ tab: z.enum(['today', 'upcoming', 'overdue', 'completed']).optional(), mine: z.boolean().optional() }),
     perms: ['followup.manage'],
     request: (i) => ({ path: `/follow-ups${qs({ tab: i.tab ?? 'today', mine: i.mine ? 'true' : undefined })}` }),
+    shape: (d) => (Array.isArray(d?.items) ? { ...d, items: d.items.map(followUpRow) } : d),
   },
   {
     kind: 'read',
@@ -211,6 +267,7 @@ export const TOOLS: CrmTool[] = [
     validate: z.object({ enquiryId: z.string().optional(), status: z.string().max(30).optional() }),
     perms: ['quotation.read'],
     request: (i) => ({ path: `/quotations${qs({ enquiryId: i.enquiryId, status: i.status })}` }),
+    shape: (d) => (Array.isArray(d) ? d.map(quotationRow) : d),
   },
   {
     kind: 'read',

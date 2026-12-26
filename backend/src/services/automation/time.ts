@@ -69,6 +69,12 @@ export function addDaysToKey(dateKey: string, days: number): string {
 
 export const dateKey = (date: Date, tz = IST) => zonedParts(date, tz).dateKey;
 
+/** First and last instant of the business day `now` falls on (the server's own clock may run in UTC). */
+export function businessDay(now = new Date(), tz = IST): { start: Date; end: Date } {
+  const key = dateKey(now, tz);
+  return { start: zonedToUtc(key, '00:00', tz), end: new Date(zonedToUtc(addDaysToKey(key, 1), '00:00', tz).getTime() - 1) };
+}
+
 /** A @db.Date column (stored as UTC midnight) as YYYY-MM-DD. */
 export const dbDateKey = (d: Date) => d.toISOString().slice(0, 10);
 

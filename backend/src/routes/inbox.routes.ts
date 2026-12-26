@@ -73,7 +73,7 @@ r.get(
 
 /**
  * Genuine leads and customers: an enquiry not marked Invalid, a booking, or a chat someone of ours really took part in.
- * Everyone else (a stranger's plain "Hi", promotions) is kept under "Other messages".
+ * Everyone else (a stranger's plain "Hi", promotions) is not listed; searching the name, phone or email finds them.
  */
 const ENQUIRY: Prisma.EnquiryWhereInput = { deletedAt: null, isStub: false };
 const GENUINE: Prisma.CustomerWhereInput = {
@@ -195,10 +195,8 @@ r.get(
       and.push({ conversations: { some: { account: acct } } });
     }
 
-    // the phone tab is the address book: everyone with a number
-    const split = tabKey !== 'phone';
-    const others = split ? await prisma.customer.count({ where: { AND: [...and, { NOT: GENUINE }] } }) : 0;
-    if (split) and.push(req.query.show === 'other' ? { NOT: GENUINE } : GENUINE);
+    // the phone tab is the address book (everyone with a number), and a search looks through everyone
+    if (tabKey !== 'phone' && !q) and.push(GENUINE);
 
     const rows = await prisma.customer.findMany({
       where: { AND: and },
@@ -241,7 +239,7 @@ r.get(
       })
       .sort((a, b) => (b.lastActivityAt?.getTime() ?? 0) - (a.lastActivityAt?.getTime() ?? 0))
       .slice(0, 200);
-    res.json({ tab: tabKey, items, others });
+    res.json({ tab: tabKey, items });
   }),
 );
 

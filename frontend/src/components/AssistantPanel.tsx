@@ -74,7 +74,7 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
     queryFn: () => api.get(`/assistant/chats/${chatId}/live`),
     enabled: open && !!chatId,
     staleTime: 0,
-    refetchInterval: (q) => (q.state.data?.running ? 1000 : false),
+    refetchInterval: (q) => (q.state.data?.running ? 500 : false),
   });
   useEffect(() => {
     const l = live.data;
@@ -248,10 +248,10 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
           <Bubble key={i} item={m} />
         ))}
         {(current || optimistic) && <Bubble item={{ role: 'user', text: current?.text ?? optimistic! }} />}
-        {current && (current.reply || current.tools.length > 0) && <Bubble item={{ role: 'assistant', text: current.reply || 'Looking at the results…', tools: current.tools }} />}
+        {current && (current.reply || current.tools.length > 0) && <Bubble live item={{ role: 'assistant', text: current.reply, tools: current.tools }} />}
         {busy && (
           <div className="flex items-center gap-2 text-xs text-ink-muted">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {current?.reply ? 'Writing…' : 'Working on it…'}
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {current?.reply ? 'Writing…' : current?.tools.length ? 'Preparing your answer…' : 'Thinking…'} <Elapsed />
           </div>
         )}
         {failed && (
@@ -296,7 +296,35 @@ export function AssistantPanel({ open, onClose }: { open: boolean; onClose: () =
   );
 }
 
-function Bubble({ item }: { item: Item }) {
+/** Seconds since the question was sent, so a longer lookup does not look frozen. */
+function Elapsed() {
+  const [s, setS] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setS((v) => v + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return s >= 3 ? <span className="tabular-nums">{s}s</span> : null;
+}
+
+/** The round chat button in the bottom corner of every page. */
+export function AssistantLauncher({ onOpen, aboveQuickAdd, inInbox }: { onOpen: () => void; aboveQuickAdd: boolean; /** smaller, clear of the Send button; on phones the header button is used */ inInbox: boolean }) {
+  return (
+    <button
+      className={clsx(
+        'animate-pop-in fixed z-30 place-items-center rounded-full bg-forest text-white shadow-lift transition hover:scale-105 hover:bg-forest-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest',
+        inInbox ? 'bottom-2 right-2 hidden h-11 w-11 sm:grid' : clsx('right-5 grid h-14 w-14 sm:bottom-5', aboveQuickAdd ? 'bottom-[5.5rem]' : 'bottom-5'),
+      )}
+      data-assistant-launcher
+      onClick={onOpen}
+      aria-label="Open CRM assistant"
+      title="Ask the CRM assistant (Ctrl + J)"
+    >
+      <Bot className="h-6 w-6" />
+    </button>
+  );
+}
+
+function Bubble({ item, live }: { item: Item; live?: boolean }) {
   const user = item.role === 'user';
   return (
     <div className={clsx('flex', user ? 'justify-end' : 'justify-start')}>
@@ -310,7 +338,7 @@ function Bubble({ item }: { item: Item }) {
             ))}
           </div>
         )}
-        {item.text ? <RichText text={item.text} /> : !user && <span className="text-xs text-ink-muted">Prepared the changes below.</span>}
+        {item.text ? <RichText text={item.text} /> : !user && !live && <span className="text-xs text-ink-muted">Prepared the changes below.</span>}
       </div>
     </div>
   );

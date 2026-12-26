@@ -12,6 +12,7 @@ import { sendWhatsAppText } from '../integrations/whatsapp';
 import { requestReview } from '../services/review.service';
 import { retryFailedWebhooks } from '../routes/webhooks.routes';
 import { pollEmailInboxes } from '../integrations/emailSync';
+import { reviewHiddenChats } from '../integrations/hiddenChatReview';
 import { pollMetaInboxes } from '../integrations/metaSync';
 import { processScheduledActions, scanQuotationExpiry, scanUntouchedEscalations, scheduleDailyScans } from '../services/automation';
 
@@ -92,6 +93,7 @@ export function startJobs() {
   every('retryWebhooks', 5 * 60_000, retryFailedWebhooks);
   every('pollEmailInboxes', 15_000, pollEmailInboxes);
   every('pollMetaInboxes', 30_000, pollMetaInboxes);
+  every('reviewHiddenChats', 60_000, async () => void (await reviewHiddenChats()));
   // Built-in automations: persistent queue + scanners (all idempotent, multi-instance safe).
   every('processScheduledActions', 30_000, async () => void (await processScheduledActions(25)));
   every('scanQuotationExpiry', 15 * 60_000, scanQuotationExpiry);

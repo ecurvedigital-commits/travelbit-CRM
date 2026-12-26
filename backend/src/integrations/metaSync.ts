@@ -3,6 +3,7 @@ import { graphWithPage, pageConfig, senderProfile, type InstagramConfig } from '
 import { getCredentials } from './registry';
 import { normaliseSubmission } from '../services/formMapping';
 import { createEnquiryFromSubmission, handleInboundSocial } from '../services/enquiry.service';
+import { isClearCustomer } from './leadVerifier';
 import { onInboundMessage } from '../services/automation';
 import { getConversation } from '../services/messaging.service';
 import { emitToStaff } from '../lib/socket';
@@ -157,8 +158,12 @@ export async function syncSocialConversations(
     if (!senderId) continue;
 
     const profile = customerPart?.name || customerPart?.username ? { name: customerPart.name || `@${customerPart.username}` } : await senderProfile(channel, senderId);
-    const preview = msgs.find((m) => m.message)?.message || (msgs.some((m) => m.attachments?.data?.length) ? '[attachment]' : `${channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} chat`);
-    const resSocial = await handleInboundSocial(channel, senderId, profile.name, preview);
+    // judge the customer by what they wrote themselves, anywhere in the chat – not by our own greeting or their first "Hi"
+    const theirs = msgs.filter((m) => m.from?.id && !ownIds.has(m.from.id));
+    const theirTexts = theirs.map((m) => m.message).filter((t): t is string => !!t);
+    const lastWrote = theirs.at(-1)?.created_time;
+    const preview = theirTexts.find((t) => isClearCustomer({ channel, text: t })) ?? theirTexts.at(-1) ?? (theirs.some((m) => m.attachments?.data?.length) ? '[attachment]' : `${channel === 'INSTAGRAM' ? 'Instagram' : 'Messenger'} chat`);
+    const resSocial = await handleInboundSocial(channel, senderId, profile.name, preview, lastWrote ? new Date(lastWrote) : undefined);
     if (!resSocial) continue;
     const { customer } = resSocial;
     const conv = await getConversation(customer.id, channel, senderId);

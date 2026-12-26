@@ -6,8 +6,10 @@
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { changeStatus } from '../services/enquiry.service';
-import { isBulkMail, verifyPotentialLead } from './leadVerifier';
+import { isBulkMail, isClearCustomer, verifyPotentialLead } from './leadVerifier';
 
+/** Marks what this review did; hiddenChatReview.ts may undo it, but never a decision of the staff. */
+export const AUTO_INVALID_NOTE = 'Not a customer enquiry:';
 const KEY = 'emailLeadReview';
 const PER_RUN = 5;
 
@@ -39,11 +41,11 @@ export async function reviewOldEmailLeads(): Promise<number> {
   let marked = 0;
   for (const e of leads) {
     const mails = e.customer?.conversations.flatMap((c) => c.messages) ?? [];
-    const text = mails[0]?.body ?? e.specialRequirements ?? '';
+    const text = mails.find((m) => !isBulkMail(m.body, m.html?.html) && isClearCustomer({ channel: 'EMAIL', text: m.body }))?.body ?? mails[0]?.body ?? e.specialRequirements ?? '';
     const bulk = mails.length ? mails.every((m) => isBulkMail(m.body, m.html?.html)) : isBulkMail(text);
     const check = bulk ? { valid: false, reason: 'Promotional / bulk email' } : await verifyPotentialLead({ channel: 'EMAIL', senderName: e.customer?.name, email: e.customer?.email ?? undefined, text });
     if (check.valid) continue;
-    await changeStatus(e.id, 'INVALID', null, { lostNote: `Not a customer enquiry: ${check.reason}` });
+    await changeStatus(e.id, 'INVALID', null, { lostNote: `${AUTO_INVALID_NOTE} ${check.reason}` });
     await prisma.followUp.updateMany({ where: { enquiryId: e.id, status: 'PENDING', createdById: null }, data: { status: 'CANCELLED', outcome: 'Not a customer enquiry' } });
     marked++;
   }
