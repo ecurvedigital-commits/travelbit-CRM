@@ -93,8 +93,8 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
   const consent = consentDecision(input.category, customer, input.urgent);
   if (!consent.ok) return { status: 'SKIPPED', code: consent.code, reason: consent.reason, attempts: [] };
 
-  // templates go out in the language the customer writes in; the setting decides only when that is not known
-  const lang = input.templateKey ? await customerLanguage(customer.id) : null;
+  // templates go out in the language the customer writes in (preferring the active channel); the setting decides only when unknown
+  const lang = input.templateKey ? await customerLanguage(customer.id, input.inboundHint?.channel ?? input.channels[0] ?? null) : null;
   const usual = input.templateKey ? await pickTemplate(input.templateKey, input.language) : null;
   const tpl = usual && (lang?.code === 'english' || lang?.code === 'hinglish') ? await pickTemplate(input.templateKey!, lang.code) : usual;
   if (input.templateKey && !tpl && !input.text) return { status: 'SKIPPED', code: 'NO_TEMPLATE', reason: `Template "${input.templateKey}" is missing or inactive`, attempts: [] };

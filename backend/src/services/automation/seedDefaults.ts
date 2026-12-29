@@ -81,6 +81,15 @@ export const SYSTEM_RULES: SystemRule[] = [
     actions: [{ type: 'CREATE_FOLLOWUP', title: 'Follow up ({{statusLabel}}): {{customerFullName}}', dueInMinutes: 1440, followUpType: 'CALL' }],
   },
   {
+    key: 'sales.lost_followup',
+    name: 'Lost lead follow-up (default 1 week)',
+    description: 'When an enquiry moves to Lost, schedules a re-engagement message and follow-up task after the chosen days (or Settings → Lost follow-up days, default 7). Cancelled if the customer replies or the status changes.',
+    trigger: 'ENQUIRY_STATUS_CHANGED',
+    conditions: { statusTo: ['LOST'] },
+    actions: [{ type: 'WORKFLOW', name: 'scheduleLostFollowUp' }],
+    priority: 25,
+  },
+  {
     key: 'sales.quote_drip',
     name: 'Quotation follow-up drip (Day 1 / 3 / 7)',
     description: 'Schedules follow-ups after a quotation is sent (days from Settings). Cancelled automatically when the customer replies, the status changes, a newer version is sent or the quote is accepted / rejected / expired.',

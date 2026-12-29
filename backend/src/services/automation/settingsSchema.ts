@@ -15,7 +15,7 @@ export const automationSettingsSchema = z
     rateLimits: z.object({ maxOutboundPerCustomerPerDay: z.number().int().min(1).max(50), maxGlobalWhatsAppPerHour: z.number().int().min(1).max(10_000) }).partial(),
     welcome: z.object({ enabled: z.boolean(), channels: z.array(z.enum(['WHATSAPP', 'EMAIL', 'INSTAGRAM', 'MESSENGER'])).max(4), language: z.enum(['hinglish', 'english']) }).partial(),
     offHours: z.object({ enabled: z.boolean() }).partial(),
-    drip: z.object({ quoteFollowUpDays: z.array(z.number().int().min(1).max(60)).max(6), coldLeadArchiveDays: z.number().int().min(3).max(365), untouchedEscalateHours: z.number().int().min(1).max(720) }).partial(),
+    drip: z.object({ quoteFollowUpDays: z.array(z.number().int().min(1).max(60)).max(6), lostFollowUpDays: z.number().int().min(0).max(365), coldLeadArchiveDays: z.number().int().min(3).max(365), untouchedEscalateHours: z.number().int().min(1).max(720) }).partial(),
     quoteExpiryReminderHours: z.number().int().min(1).max(240),
     preTrip: z.object({ enabled: z.boolean(), t7: z.boolean(), t3: z.boolean(), t1: z.boolean(), midTripDay: z.number().int().min(1).max(30) }).partial(),
     payments: z

@@ -3,6 +3,7 @@
  * Detection is local (script + common words); translating our own templates uses Gemini and
  * sends only the template with its {{placeholders}}, never customer data.
  */
+import type { Channel } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 import { geminiJson } from './gemini';
@@ -78,10 +79,22 @@ function namedLanguage(name?: string | null): CustomerLanguage | null {
   return found ? LANGUAGES[found[1]] : null;
 }
 
-/** The language of the customer's latest telling message, then of their enquiry form, then the one saved on the customer. */
-export async function customerLanguage(customerId: string): Promise<CustomerLanguage | null> {
-  const inbound = await prisma.message.findMany({ where: { direction: 'INBOUND', conversation: { customerId } }, orderBy: { createdAt: 'desc' }, take: 8, select: { body: true, meta: true } });
-  for (const m of inbound) {
+/**
+ * The language of the customer's latest telling message on `preferredChannel` (so a customer
+ * who writes on Instagram in Marathi and on Email in English gets matched per channel), then
+ * any other inbound channel, then their enquiry form, then the one saved on the customer.
+ */
+export async function customerLanguage(customerId: string, preferredChannel?: Channel | null): Promise<CustomerLanguage | null> {
+  const inbound = await prisma.message.findMany({
+    where: { direction: 'INBOUND', conversation: { customerId } },
+    orderBy: { createdAt: 'desc' },
+    take: 16,
+    select: { body: true, channel: true, meta: true },
+  });
+  const ordered = preferredChannel
+    ? [...inbound.filter((m) => m.channel === preferredChannel), ...inbound.filter((m) => m.channel !== preferredChannel)]
+    : inbound;
+  for (const m of ordered) {
     if ((m.meta as { websiteLead?: string } | null)?.websiteLead) continue; // the website's own English mail
     const l = detectLanguage(m.body);
     if (l) return l;
@@ -135,6 +148,36 @@ interface Ack {
   later: (when: string) => string;
 }
 const ACK: Partial<Record<string, Ack>> = {
+  hinglish: {
+    ask: 'Aapke message ke liye shukriya! 🙏 Sahi package aur price batane ke liye kripya apni travel date, kitne log jayenge, aur kis city se departure hoga bata dijiye.',
+    noted: 'Aapke message ke liye shukriya! 🙏 Humne note kar liya hai. Hamare travel expert aapko yahin jaldi reply karenge.',
+    later: (w) => `Zaroor 🙏 Hum aapse ${w} ko contact karenge. Tab tak koi bhi sawal ho to yahin likh dijiye.`,
+  },
+  english: {
+    ask: 'Thank you for your message! 🙏 To share the best package and price, please tell us your travel dates, number of travellers, and departure city.',
+    noted: 'Thank you for your message! 🙏 We have noted it, and our travel expert will reply to you right here.',
+    later: (w) => `Certainly 🙏 We will reach out to you at ${w}. Feel free to write here if you have any questions until then.`,
+  },
+  'mr-latn': {
+    ask: 'Tumchya message baddal dhanyavad! 🙏 Yogya package ani kimmat sangnyasathi krupaya pravasachi tarikh, kiti jan yenar ahet ani konatya shaharatun nighnar te sanga.',
+    noted: 'Tumchya message baddal dhanyavad! 🙏 Aamhi nond ghetli aahe. Aamche travel expert tumhala ithech uttar detil.',
+    later: (w) => `Nakki 🙏 Aamhi tumchyashi ${w} la sampark karu. Toparyant kahi prashna aslyas ithech liha.`,
+  },
+  'bn-latn': {
+    ask: 'Apnar message er jonno dhonyobad! 🙏 Sothik package ar dam janate please apnar bhromoner tarikh, kotojon jaben ar kon shohor theke rona deben janan.',
+    noted: 'Apnar message er jonno dhonyobad! 🙏 Amra note kore rekhechi. Amader travel expert ekhanei uttor deben.',
+    later: (w) => `Nishchoi 🙏 Amra ${w} te apnar sathe jogajog korbo. Tar age kono proshno thakle ekhanei likhun.`,
+  },
+  'gu-latn': {
+    ask: 'Tamara message mate aabhar! 🙏 Sachi package ane kimmat janava mate krupaya musafri ni tarikh, ketla loko jasho ane kya shaher thi nikadsho te janavo.',
+    noted: 'Tamara message mate aabhar! 🙏 Ame nondh kari lidhi chhe. Amara travel expert tamne ahin ja jawab aapse.',
+    later: (w) => `Chokkas 🙏 Ame ${w} e tamaro sampark karishu. Tya sudhi koi prashna hoy to ahin lakho.`,
+  },
+  as: {
+    ask: 'আপোনাৰ বাৰ্তাৰ বাবে ধন্যবাদ! 🙏 সঠিক পেকেজ আৰু দাম জনাবলৈ অনুগ্ৰহ কৰি ভ্ৰমণৰ তাৰিখ, যাত্ৰীৰ সংখ্যা আৰু কোন চহৰৰ পৰা যাত্ৰা কৰিব জনাওক।',
+    noted: 'আপোনাৰ বাৰ্তাৰ বাবে ধন্যবাদ! 🙏 আমি এইটো টুকি ৰাখিছো। আমাৰ ট্ৰেভেল এক্সপাৰ্টে আপোনাক ইয়াতেই উত্তৰ দিব।',
+    later: (w) => `নিশ্চয় 🙏 আমি ${w} ত আপোনাৰ সৈতে যোগাযোগ কৰিম। তেতিয়ালৈকে কিবা প্ৰশ্ন থাকিলে ইয়াতেই লিখক।`,
+  },
   hi: {
     ask: 'आपके संदेश के लिए धन्यवाद! 🙏 आपको सही पैकेज और कीमत बताने के लिए कृपया यात्रा की तारीख, यात्रियों की संख्या और प्रस्थान शहर बता दीजिए।',
     noted: 'आपके संदेश के लिए धन्यवाद! 🙏 हमने इसे नोट कर लिया है। हमारे ट्रैवल एक्सपर्ट आपको यहीं जवाब देंगे।',

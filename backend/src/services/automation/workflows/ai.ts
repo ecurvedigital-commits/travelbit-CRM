@@ -199,7 +199,7 @@ export async function replySuggestions(target: { conversationId?: string; custom
     company: (await getSetting('company')).name,
     ...extra,
   };
-  const lang = await customerLanguage(customerId);
+  const lang = await customerLanguage(customerId, lastIn.channel);
   const res = await suggestInboxReplies({ history: messages.reverse().map((m) => ({ from: m.direction === 'INBOUND' ? 'customer' : 'agent', text: m.body })), context, language: a.ai.defaultLanguage, customerLanguage: lang?.name, agentName: user.name.split(' ')[0] });
   if (!res.ok) return { ok: false as const, reason: res.reason };
   const replies = res.data.replies.filter((r) => inScript(r.text, lang));

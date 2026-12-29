@@ -516,7 +516,7 @@ export async function changeStatus(
   enquiryId: string,
   status: EnquiryStatus,
   userId: string | null,
-  extra: { lostReason?: LostReason; lostNote?: string } = {},
+  extra: { lostReason?: LostReason; lostNote?: string; lostFollowUpDays?: number; lostFollowUpAt?: Date } = {},
 ) {
   const e = await prisma.enquiry.findUniqueOrThrow({ where: { id: enquiryId } });
   if (e.status === status) return e;
@@ -547,7 +547,13 @@ export async function changeStatus(
     customerId: e.customerId,
     actorUserId: userId,
     dedupeKey: `${enquiryId}:${e.status}>${status}:${Math.floor(Date.now() / 60_000)}`,
-    facts: { statusFrom: e.status, statusTo: status, statusLabel: status.replace(/_/g, ' ').toLowerCase() },
+    facts: {
+      statusFrom: e.status,
+      statusTo: status,
+      statusLabel: status.replace(/_/g, ' ').toLowerCase(),
+      ...(status === 'LOST' && extra.lostFollowUpDays !== undefined ? { lostFollowUpDays: extra.lostFollowUpDays } : {}),
+      ...(status === 'LOST' && extra.lostFollowUpAt ? { lostFollowUpAt: extra.lostFollowUpAt.toISOString() } : {}),
+    },
   });
   if (status === 'QUOTE_SENT') await (await import('./quotation.service')).ensureQuotationForQuoteSent(enquiryId, userId);
   if (status === 'BOOKED') await (await import('./booking.service')).ensureBookingForEnquiry(enquiryId, userId);

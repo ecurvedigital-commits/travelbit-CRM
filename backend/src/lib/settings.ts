@@ -86,7 +86,7 @@ export const SETTING_DEFAULTS = {
     rateLimits: { maxOutboundPerCustomerPerDay: 4, maxGlobalWhatsAppPerHour: 120 },
     welcome: { enabled: true, channels: ['WHATSAPP', 'EMAIL', 'INSTAGRAM', 'MESSENGER'] as string[], language: 'hinglish' as 'hinglish' | 'english' },
     offHours: { enabled: true },
-    drip: { quoteFollowUpDays: [1, 3, 7] as number[], coldLeadArchiveDays: 30, untouchedEscalateHours: 24 },
+    drip: { quoteFollowUpDays: [1, 3, 7] as number[], lostFollowUpDays: 7, coldLeadArchiveDays: 30, untouchedEscalateHours: 24 },
     quoteExpiryReminderHours: 24,
     preTrip: { enabled: true, t7: true, t3: true, t1: true, midTripDay: 2 },
     payments: { reminderDaysBefore: [7, 3, 1] as number[], autoReceipt: true, autoInvoiceOnFullPayment: false, payableAlertDaysBefore: 2, autoRefundNotification: true },
@@ -94,8 +94,8 @@ export const SETTING_DEFAULTS = {
     wishes: { birthdayEnabled: false, anniversaryEnabled: false, yatraLaunchEnabled: false, yatraNoticeDays: 30, yatraOpenings: [] as { shrine: string; openingDate: string }[] },
     digest: { morningEnabled: true, morningTime: '09:00', eveningEnabled: true, eveningTime: '20:00', recipients: [] as string[], channels: ['EMAIL'] as ('EMAIL' | 'WHATSAPP')[] },
     leadReport: { enabled: true, time: '21:00', emails: [] as string[] },
-    /** Facebook Messenger: off = nothing goes out by itself there; staff can still reply from the chat. */
-    messenger: { autoSend: false },
+    /** Facebook Messenger: on by default so FB replies match WhatsApp/Instagram/Email; staff can pause in Automations settings. */
+    messenger: { autoSend: true },
     autoReply: { enabled: true, useAi: true, maxPerConversationPerDay: 50, fallbackText: '' },
     ai: { autoExtract: true, autoScore: true, copilotEnabled: true, attachmentParseEnabled: true, defaultLanguage: 'hinglish' as 'hinglish' | 'english', model: 'gemini-3.5-flash-lite' },
   },

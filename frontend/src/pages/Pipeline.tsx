@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Clock, Phone } from 'lucide-react';
+import { CheckSquare, Clock, Phone, Trash2 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, salesUsers } from '../hooks/useLookups';
-import { ErrorBox, Loading, PageHeader } from '../components/ui';
+import { ErrorBox, Loading, PageHeader, useToast } from '../components/ui';
 import { useStatusChange } from '../components/StatusChanger';
 import { ENQUIRY_STATUSES, SOURCES } from '../utils/labels';
 import { ago, inr, telLink } from '../utils/format';
@@ -35,12 +35,56 @@ export default function Pipeline() {
   const { can } = useAuth();
   const { data: lookups } = useLookups();
   const qc = useQueryClient();
+  const toast = useToast();
   const [owner, setOwner] = useState('');
   const [over, setOver] = useState<string | null>(null);
+  const [selectInvalid, setSelectInvalid] = useState(false);
+  const [selectedInvalid, setSelectedInvalid] = useState<Set<string>>(new Set());
   const key = ['pipeline', owner];
   const { data, isLoading, error } = useQuery<{ columns: Column[] }>({ queryKey: key, queryFn: () => api.get(`/enquiries/pipeline${owner ? `?assignedToId=${owner}` : ''}`) });
   const { change, modal } = useStatusChange();
   const canMove = can('enquiry.update');
+  const canDelete = can('enquiry.delete');
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['pipeline'] });
+    qc.invalidateQueries({ queryKey: ['enquiries'] });
+    qc.invalidateQueries({ queryKey: ['dashboard'] });
+  };
+
+  const deleteOne = useMutation({
+    mutationFn: (id: string) => api.del(`/enquiries/${id}`),
+    onSuccess: (_r, id) => {
+      setSelectedInvalid((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      refresh();
+      toast.success('Invalid lead deleted');
+    },
+    onError: toast.error,
+  });
+
+  const bulkDelete = useMutation({
+    mutationFn: (payload: { ids?: string[]; allInvalid?: boolean }) => api.post<{ deleted: number }>('/enquiries/bulk-delete', payload),
+    onSuccess: (r) => {
+      setSelectedInvalid(new Set());
+      setSelectInvalid(false);
+      refresh();
+      toast.success(`Deleted ${r.deleted} invalid lead${r.deleted === 1 ? '' : 's'}`);
+    },
+    onError: toast.error,
+  });
+
+  const toggleInvalid = (id: string) => {
+    setSelectedInvalid((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const drop = (status: string, id: string) => {
     setOver(null);
@@ -86,6 +130,9 @@ export default function Pipeline() {
           {data.columns.map((col) => {
             const meta = ENQUIRY_STATUSES.find((s) => s.key === col.status)!;
             const value = col.items.reduce((s, i) => s + (Number(i.budget) || 0), 0);
+            const isInvalid = col.status === 'INVALID';
+            const showInvalidDelete = isInvalid && canDelete && col.count > 0;
+            const allVisibleSelected = isInvalid && col.items.length > 0 && col.items.every((i) => selectedInvalid.has(i.id));
             return (
               <div
                 key={col.status}
@@ -103,26 +150,123 @@ export default function Pipeline() {
               >
                 <div className="mb-2 px-1.5 pt-1">
                   <div className={clsx('mb-2 h-1 rounded-full', BAR[col.status])} />
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-[13px] font-bold text-ink dark:text-white">{meta.label}</span>
-                    <span className="rounded-full bg-white px-2 text-xs font-bold text-ink-muted dark:bg-navy-700">{col.count}</span>
+                    <div className="flex items-center gap-1.5">
+                      {showInvalidDelete && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectInvalid((v) => !v);
+                            setSelectedInvalid(new Set());
+                          }}
+                          className={clsx('inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold transition', selectInvalid ? 'bg-forest text-white' : 'bg-white text-ink-muted hover:text-ink dark:bg-navy-700')}
+                          title="Select invalid leads to delete"
+                        >
+                          <CheckSquare className="h-3 w-3" /> {selectInvalid ? 'Done' : 'Select'}
+                        </button>
+                      )}
+                      <span className="rounded-full bg-white px-2 text-xs font-bold text-ink-muted dark:bg-navy-700">{col.count}</span>
+                    </div>
                   </div>
                   {value > 0 && <div className="text-[11px] text-ink-faint">Budget {inr(value)}</div>}
                   {['BOOKED', 'LOST', 'NOT_INTERESTED', 'INVALID'].includes(col.status) && <div className="text-[10px] text-ink-faint">Last 30 days</div>}
+                  {showInvalidDelete && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-red-200/70 bg-red-50/70 px-2 py-1.5 text-[11px] dark:border-red-900/40 dark:bg-red-950/30">
+                      {selectInvalid ? (
+                        <>
+                          <label className="flex cursor-pointer items-center gap-1.5 font-medium text-ink dark:text-slate-200">
+                            <input
+                              type="checkbox"
+                              className="h-3.5 w-3.5 rounded border-ink-line accent-forest"
+                              checked={allVisibleSelected}
+                              onChange={(e) => {
+                                if (e.target.checked) setSelectedInvalid(new Set(col.items.map((i) => i.id)));
+                                else setSelectedInvalid(new Set());
+                              }}
+                            />
+                            Select all ({col.items.length})
+                          </label>
+                          <button
+                            type="button"
+                            disabled={!selectedInvalid.size || bulkDelete.isPending}
+                            onClick={() => {
+                              if (!selectedInvalid.size) return;
+                              if (confirm(`Delete ${selectedInvalid.size} selected invalid lead${selectedInvalid.size === 1 ? '' : 's'}?`)) {
+                                bulkDelete.mutate({ ids: [...selectedInvalid] });
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2 py-0.5 font-semibold text-white hover:bg-red-700 disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete ({selectedInvalid.size})
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <span className="text-[10px] text-red-800/80 dark:text-red-200/80">Admin cleanup</span>
+                          <button
+                            type="button"
+                            disabled={bulkDelete.isPending}
+                            onClick={() => {
+                              if (confirm(`Delete ALL invalid leads (${col.count} shown in last 30 days, plus any older invalid leads)?`)) {
+                                bulkDelete.mutate({ allInvalid: true });
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2 py-0.5 font-semibold text-white hover:bg-red-700 disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete all
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div className="scroll-thin flex max-h-[calc(100vh-260px)] min-h-[120px] flex-col gap-2 overflow-y-auto">
                   {col.items.map((e) => (
                     <div
                       key={e.id}
-                      draggable={canMove}
+                      draggable={canMove && !(isInvalid && selectInvalid)}
                       onDragStart={(ev) => ev.dataTransfer.setData('text/plain', e.id)}
-                      className={clsx('rounded-xl border border-ink-line bg-white p-3 shadow-card dark:border-navy-600 dark:bg-navy-700', canMove && 'cursor-grab active:cursor-grabbing')}
+                      className={clsx(
+                        'rounded-xl border bg-white p-3 shadow-card dark:bg-navy-700',
+                        isInvalid && selectedInvalid.has(e.id) ? 'border-red-400 ring-1 ring-red-300' : 'border-ink-line dark:border-navy-600',
+                        canMove && !(isInvalid && selectInvalid) && 'cursor-grab active:cursor-grabbing',
+                      )}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <Link to={`/enquiries/${e.id}`} className="min-w-0 font-semibold text-ink hover:text-forest dark:text-white">
-                          <span className="block truncate">{e.customer?.name ?? 'Unknown'}</span>
-                        </Link>
-                        {e.priority === 'HIGH' || e.priority === 'URGENT' ? <span className="chip bg-red-50 !text-[9px] text-red-700">{e.priority}</span> : null}
+                        <div className="flex min-w-0 items-start gap-2">
+                          {isInvalid && canDelete && selectInvalid && (
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 h-4 w-4 shrink-0 rounded border-ink-line accent-forest"
+                              checked={selectedInvalid.has(e.id)}
+                              onChange={() => toggleInvalid(e.id)}
+                              aria-label={`Select ${e.customer?.name ?? e.code}`}
+                            />
+                          )}
+                          <Link to={`/enquiries/${e.id}`} className="min-w-0 font-semibold text-ink hover:text-forest dark:text-white">
+                            <span className="block truncate">{e.customer?.name ?? 'Unknown'}</span>
+                          </Link>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {e.priority === 'HIGH' || e.priority === 'URGENT' ? <span className="chip bg-red-50 !text-[9px] text-red-700">{e.priority}</span> : null}
+                          {isInvalid && canDelete && !selectInvalid && (
+                            <button
+                              type="button"
+                              disabled={deleteOne.isPending}
+                              onClick={() => {
+                                if (confirm(`Delete invalid lead ${e.code} (${e.customer?.name ?? 'Unknown'})?`)) {
+                                  deleteOne.mutate(e.id);
+                                }
+                              }}
+                              className="rounded-md p-1 text-ink-faint hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:hover:bg-red-950/40"
+                              title="Delete invalid lead"
+                              aria-label={`Delete ${e.code}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <div className="mt-0.5 truncate text-xs text-ink-muted">{e.package?.name ?? e.packageInterest ?? e.destination?.name ?? '—'}</div>
                       <div className="mt-2 flex items-center justify-between text-[11px] text-ink-faint">

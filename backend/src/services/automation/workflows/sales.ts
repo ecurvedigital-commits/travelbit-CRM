@@ -5,7 +5,7 @@
  *   quote viewed + expiry reminders, untouched-lead escalation and reassignment,
  *   cold-lead revival + auto-archive, seasonal re-engagement.
  */
-import type { EnquiryStatus } from '@prisma/client';
+import type { Channel, EnquiryStatus } from '@prisma/client';
 import { prisma } from '../../../lib/prisma';
 import { getSetting } from '../../../lib/settings';
 import { OPEN_STATUSES } from '../../assignment.service';
@@ -14,7 +14,7 @@ import { registerJob, registerSystemHandler, registerWorkflow } from '../registr
 import { processEvent, isRuleActive } from '../rulesEngine';
 import { loadRefs } from '../context';
 import { resolveChannels, sendForCtx } from '../actions';
-import { automationActivity } from '../staff';
+import { automationActivity, createTask } from '../staff';
 import { addDaysToKey, dateKey } from '../time';
 import { registerDailyScan } from '../daily';
 import { promisedFollowUp } from './followups';
@@ -25,11 +25,13 @@ const TERMINAL: EnquiryStatus[] = ['BOOKED', 'LOST', 'NOT_INTERESTED', 'INVALID'
 
 // ───────────── invariants: cancel stale jobs ─────────────
 
-/** A customer reply stops every pending quote drip on their open enquiries. */
+/** A customer reply stops every pending quote drip and lost follow-up on their enquiries. */
 registerSystemHandler('MESSAGE_RECEIVED', async (ctx) => {
   if (!ctx.customerId) return;
   const open = await prisma.enquiry.findMany({ where: { customerId: ctx.customerId, deletedAt: null, status: { in: [...OPEN_STATUSES] } }, select: { id: true } });
   for (const e of open) await cancelScheduledActions({ entityType: 'Enquiry', entityId: e.id, actionTypes: ['QUOTE_DRIP'], reason: 'Customer replied' });
+  const lost = await prisma.enquiry.findMany({ where: { customerId: ctx.customerId, deletedAt: null, status: 'LOST' }, select: { id: true } });
+  for (const e of lost) await cancelScheduledActions({ entityType: 'Enquiry', entityId: e.id, actionTypes: ['LOST_FOLLOWUP'], reason: 'Customer replied' });
 });
 
 /** A status change stops drips (except the move into QUOTE_SENT that starts them); a closed lead stops everything. */
@@ -42,6 +44,7 @@ registerSystemHandler('ENQUIRY_STATUS_CHANGED', async (ctx, facts) => {
     return;
   }
   if (to !== 'QUOTE_SENT') await cancelScheduledActions({ entityType: 'Enquiry', entityId: ctx.enquiryId, actionTypes: ['QUOTE_DRIP'], reason: `Status ${from} → ${to}` });
+  if (to !== 'LOST') await cancelScheduledActions({ entityType: 'Enquiry', entityId: ctx.enquiryId, actionTypes: ['LOST_FOLLOWUP'], reason: `Status ${from} → ${to}` });
 });
 
 // ───────────── quotation drip ─────────────
@@ -240,9 +243,9 @@ const AUTO_REPLY_RULE = 'sales.auto_reply';
 const SAYS_OFFLINE = /\b(offline|office\s+(hours?|is\s+closed|band|time)|(abhi|currently|right now)\s+(closed|band|unavailable)|(team|office|consultants?)\s+(is|are)\s+(currently\s+|not\s+)?(closed|unavailable|away|available|online))\b/i;
 
 /** Reply without AI: first asks for the trip details still missing, later confirms each message. */
-async function ackText(customerId: string, first: boolean, brand: string) {
+async function ackText(customerId: string, first: boolean, brand: string, channel?: Channel | null) {
   const e = await prisma.enquiry.findFirst({ where: { customerId, deletedAt: null }, orderBy: { createdAt: 'desc' }, select: { travelDateText: true, travelDate: true, paxCount: true, departureCity: true } });
-  const own = ackIn(await customerLanguage(customerId));
+  const own = ackIn(await customerLanguage(customerId, channel));
   const missing = [!(e?.travelDateText || e?.travelDate) && 'travel date', !e?.paxCount && 'number of travellers', !e?.departureCity && 'departure city'].filter((x): x is string => !!x);
   if (own) return `${first && missing.length ? own.ask : own.noted} – ${brand}`;
   if (first && missing.length) return `Thank you for your message! To share the best package and price, please tell us your ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')}. – ${brand}`;
@@ -285,12 +288,81 @@ registerWorkflow('autoReply', async (_p, ctx) => {
     how = 'follow-up confirmed';
   }
   if (!text) {
-    // staff's own fixed text is in one language, so it is not used for customers writing in another script
-    const regional = !!ackIn(await customerLanguage(msg.conversation.customerId));
-    text = (!regional && a.autoReply.fallbackText.trim()) || (await ackText(msg.conversation.customerId, !sentToday, company.shortName));
+    // staff's own fixed text is in one language, so use it only when the customer's language is unknown
+    const detected = await customerLanguage(msg.conversation.customerId, ch);
+    text = (!detected && a.autoReply.fallbackText.trim()) || (await ackText(msg.conversation.customerId, !sentToday, company.shortName, ch));
     how = 'acknowledgement';
   }
   const asked = (msg.meta as { subject?: string } | null)?.subject?.replace(/^(\s*re:)+\s*/i, '').trim();
   const out = await sendForCtx(ctx, { text, reply: true, subject: ch === 'EMAIL' ? `Re: ${asked || `your enquiry – ${company.shortName}`}` : undefined, channels: [ch as 'WHATSAPP'], category: 'SERVICE', respectQuietHours: false });
   return { ...out, summary: `Auto-reply (${how}): ${out.summary}` };
+});
+
+// ───────────── lost enquiry re-engagement (default 7 days / configurable) ─────────────
+
+registerWorkflow('scheduleLostFollowUp', async (_p, ctx) => {
+  if (!ctx.enquiryId) return { status: 'SKIPPED', summary: 'No enquiry' };
+  const e = await prisma.enquiry.findUnique({ where: { id: ctx.enquiryId }, select: { id: true, code: true, status: true, deletedAt: true, customerId: true, assignedToId: true } });
+  if (!e || e.deletedAt || e.status !== 'LOST') return { status: 'SKIPPED', summary: 'Enquiry is not marked lost' };
+
+  await cancelScheduledActions({ entityType: 'Enquiry', entityId: e.id, actionTypes: ['LOST_FOLLOWUP'], reason: 'Replaced by new lost follow-up schedule' });
+
+  const { drip } = await getSetting('automation');
+  const rawDays = typeof ctx.facts.lostFollowUpDays === 'number' ? ctx.facts.lostFollowUpDays : undefined;
+  const rawAt = typeof ctx.facts.lostFollowUpAt === 'string' ? new Date(ctx.facts.lostFollowUpAt) : null;
+
+  let runAt: Date | null = null;
+  let label = '';
+  if (rawAt && !Number.isNaN(rawAt.getTime()) && rawAt.getTime() > Date.now()) {
+    runAt = rawAt;
+    label = rawAt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
+  } else {
+    const days = rawDays !== undefined ? rawDays : (drip.lostFollowUpDays ?? 7);
+    if (days <= 0) return { status: 'SKIPPED', summary: 'Lost follow-up disabled for this enquiry (0 days)' };
+    runAt = new Date(Date.now() + days * 86_400_000);
+    label = `in ${days} day${days === 1 ? '' : 's'}`;
+  }
+
+  const key = `lost:followup:${e.id}:${dateKey(runAt)}`;
+  const { created } = await enqueueScheduledAction({
+    key,
+    actionType: 'LOST_FOLLOWUP',
+    entityType: 'Enquiry',
+    entityId: e.id,
+    ruleId: ctx.rule?.id,
+    runAt,
+    payload: { trigger: 'ENQUIRY_STATUS_CHANGED', enquiryId: e.id, customerId: e.customerId, markedAt: new Date().toISOString() },
+  });
+  // Also create a consultant follow-up task due at the same time so it appears on the Follow-ups page.
+  if (created && e.assignedToId && !ctx.dryRun) {
+    await createTask({
+      assignedToId: e.assignedToId,
+      title: `Lost lead follow-up: ${e.code}`,
+      notes: `Re-engage lost enquiry (${label}). Auto message is also scheduled.`,
+      dueAt: runAt,
+      type: 'WHATSAPP',
+      enquiryId: e.id,
+      customerId: e.customerId,
+    });
+  }
+  return { status: created ? 'DONE' : 'SKIPPED', summary: created ? `Lost follow-up scheduled ${label}` : `Lost follow-up already scheduled for ${label}` };
+});
+
+registerJob('LOST_FOLLOWUP', async (sa, opts): Promise<JobOutcome> => {
+  const p = sa.payload as { enquiryId: string; customerId: string | null; markedAt?: string };
+  const e = await prisma.enquiry.findUnique({ where: { id: p.enquiryId }, include: { customer: true } });
+  const skip = (summary: string): JobOutcome => ({ status: 'SKIPPED', summary: `Lost follow-up: ${summary}`, trigger: 'ENQUIRY_STATUS_CHANGED' });
+  if (!e || e.deletedAt) return skip('enquiry deleted');
+  if (e.status !== 'LOST') return skip(`enquiry is now ${e.status.toLowerCase().replace(/_/g, ' ')}`);
+  if (e.customerId && p.markedAt) {
+    const replied = await prisma.message.findFirst({ where: { direction: 'INBOUND', createdAt: { gt: new Date(p.markedAt) }, conversation: { customerId: e.customerId } }, select: { id: true } });
+    if (replied) return skip('customer already replied');
+  }
+  const ctx: ExecCtx = { entityType: 'Enquiry', entityId: e.id, enquiryId: e.id, customerId: e.customerId, trigger: 'ENQUIRY_STATUS_CHANGED', rule: null, dryRun: opts.dryRun, facts: {}, scheduledActionId: sa.id, idempotencyKey: sa.idempotencyKey };
+  const l = await loadRefs({ enquiryId: e.id, customerId: e.customerId });
+  const { originChannel } = await import('../facts');
+  const channels = resolveChannels('ORIGIN', await originChannel(l.enquiry, l.customer));
+  const out = await sendForCtx(ctx, { template: 'cold_lead_revival', channels, category: 'SERVICE' }, l);
+  const status = out.status === 'DONE' ? 'SUCCESS' : out.status === 'DRY_RUN' ? 'DRY_RUN' : out.status === 'NOT_SENT' ? 'FAILED' : 'SKIPPED';
+  return { status, summary: `Lost follow-up: ${out.summary}`, details: out.details, trigger: 'ENQUIRY_STATUS_CHANGED' };
 });

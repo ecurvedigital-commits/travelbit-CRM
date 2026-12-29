@@ -545,9 +545,12 @@ function ConfigTab() {
               <Select value={s.welcome.language} disabled={!manage} onChange={(e) => set('welcome', 'language', e.target.value)} options={[['hinglish', 'Hinglish'], ['english', 'English']]} />
             </Field>
             {tog('offHours', 'enabled', 'Off-hours reply', 'Thanks the customer and asks for the trip details. It never says the office is closed.')}
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Quote follow-up days">
                 <Input {...list('drip', 'quoteFollowUpDays')} />
+              </Field>
+              <Field label="Lost lead follow-up after (days)" hint="0 = off. Default 7 (1 week).">
+                <Input min={0} max={365} {...num('drip', 'lostFollowUpDays')} />
               </Field>
               <Field label="Archive cold lead after (days)">
                 <Input min={1} {...num('drip', 'coldLeadArchiveDays')} />
@@ -668,7 +671,7 @@ function ConfigTab() {
         <Card title="Auto-reply to customer messages">
           <div className="space-y-3">
             {tog('autoReply', 'enabled', 'Reply to every customer message automatically', 'About a minute after a customer writes, on the same channel – no approval. Skipped when a consultant or the welcome message already replied.')}
-            {tog('messenger', 'autoSend', 'Send automatic messages on Facebook Messenger', 'Off: welcome messages, auto-replies and reminders never go out on Facebook. Leads still arrive, and staff can reply from the chat.')}
+            {tog('messenger', 'autoSend', 'Send automatic messages on Facebook Messenger', 'On by default so Messenger replies match WhatsApp, Instagram and email in the customer’s language.')}
             {tog('autoReply', 'useAi', 'Write the reply with AI (Gemini)', 'Needs the Gemini key and “Reply suggestions” below. Without AI a short acknowledgement is sent.')}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Max auto-replies per chat per day">

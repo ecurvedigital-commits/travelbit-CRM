@@ -346,11 +346,18 @@ r.post(
 r.post(
   '/bulk-delete',
   requirePermission('enquiry.delete'),
-  validate(z.object({ ids: z.array(z.string()).min(1).max(200) })),
+  validate(
+    z
+      .object({ ids: z.array(z.string()).min(1).max(500).optional(), allInvalid: z.boolean().optional() })
+      .refine((v) => v.allInvalid === true || (Array.isArray(v.ids) && v.ids.length > 0), { message: 'Provide ids or allInvalid: true' }),
+  ),
   ah(async (req, res) => {
-    const ids: string[] = req.body.ids;
-    const result = await prisma.enquiry.updateMany({ where: { id: { in: ids }, deletedAt: null }, data: { deletedAt: new Date() } });
-    await audit(req, 'BULK_DELETE', 'Enquiry', null, { count: result.count, ids });
+    const body = req.body as { ids?: string[]; allInvalid?: boolean };
+    const where: Prisma.EnquiryWhereInput = body.allInvalid
+      ? { status: 'INVALID', deletedAt: null }
+      : { id: { in: body.ids! }, deletedAt: null };
+    const result = await prisma.enquiry.updateMany({ where, data: { deletedAt: new Date() } });
+    await audit(req, 'BULK_DELETE', 'Enquiry', null, { count: result.count, allInvalid: !!body.allInvalid, ...(body.ids ? { ids: body.ids } : {}) });
     emitToStaff('enquiry:updated', { bulkDeleted: result.count });
     res.json({ deleted: result.count });
   }),
@@ -417,7 +424,15 @@ r.patch(
 r.post(
   '/:id/status',
   requirePermission('enquiry.update'),
-  validate(z.object({ status: STATUS, lostReason: LOST.optional(), lostNote: z.string().max(1000).optional() })),
+  validate(
+    z.object({
+      status: STATUS,
+      lostReason: LOST.optional(),
+      lostNote: z.string().max(1000).optional(),
+      lostFollowUpDays: z.number().int().min(0).max(365).optional(),
+      lostFollowUpAt: z.coerce.date().optional(),
+    }),
+  ),
   ah(async (req, res) => {
     await assertEnquiryAccess(req, req.params.id);
     const updated = await changeStatus(req.params.id, req.body.status, req.user!.id, req.body);
