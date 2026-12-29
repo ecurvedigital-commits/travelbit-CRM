@@ -76,14 +76,15 @@ interface PhoneRow {
 
 export async function connectCoexistence(
   line: WhatsAppLine,
-  input: { code: string; wabaId?: string; phoneNumberId?: string },
+  input: { code: string; redirectUri?: string; wabaId?: string; phoneNumberId?: string },
 ): Promise<{ ok: boolean; detail: string; phoneNumberId?: string; displayNumber?: string; sync: Record<string, string> }> {
   const app = await getCredentials<MetaAppConfig>('meta_app');
   if (!app?.config.appId || !app.config.appSecret) throw new Error('Save the Meta app (App ID and App secret) first');
 
   // 1. code → business token (the code lives 5 minutes and works once, so this is never retried).
-  //    Meta documents only these three parameters for Embedded Signup codes: no redirect_uri.
+  //    redirect_uri must be the one the popup was opened with, or Meta answers 100 / 36008.
   const q = new URLSearchParams({ client_id: app.config.appId, client_secret: app.config.appSecret, code: input.code });
+  if (input.redirectUri) q.set('redirect_uri', input.redirectUri);
   const { access_token: token } = await call<{ access_token: string }>(`/oauth/access_token?${q}`, null);
   if (!token) throw new Error('Meta did not return an access token');
 

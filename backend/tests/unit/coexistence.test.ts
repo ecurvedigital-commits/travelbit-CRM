@@ -29,4 +29,13 @@ describe('WhatsApp Business app connect: code exchange', () => {
     expect(err.meta).toMatchObject({ path: '/oauth/access_token', status: 400, code: 100, subcode: 36008, fbtraceId: 'trace1' });
     expect(JSON.stringify(err.meta)).not.toMatch(/top-secret|one-time-code/);
   });
+
+  it('repeats the redirect_uri the popup was opened with', async () => {
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ error: { message: 'x' } }), { status: 400 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await connectCoexistence('whatsapp', { code: 'one-time-code', redirectUri: 'https://crm.example/' }).catch(() => {});
+
+    expect(new URL(fetchMock.mock.calls[0][0]).searchParams.get('redirect_uri')).toBe('https://crm.example/');
+  });
 });

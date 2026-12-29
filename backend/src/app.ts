@@ -62,7 +62,7 @@ export function createApp() {
       crossOriginResourcePolicy: { policy: 'same-site' },
     }),
   );
-  if (env.NODE_ENV !== 'test') app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/api/health' } }));
+  if (env.NODE_ENV !== 'test') app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/api/health' || !!req.url?.includes('state=wa_') } }));
 
   // Keep the raw body for webhook signature verification.
   const rawSaver = (req: express.Request, _res: express.Response, buf: Buffer) => {

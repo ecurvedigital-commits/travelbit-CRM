@@ -259,6 +259,7 @@ r.post(
       .object({
         line: z.enum(['whatsapp', 'whatsapp2']),
         code: z.string().min(10).max(2000),
+        redirectUri: z.string().url().startsWith('https://').max(300).optional(),
         wabaId: z.string().regex(/^\d{5,30}$/).optional(),
         phoneNumberId: z.string().regex(/^\d{5,30}$/).optional(),
       })

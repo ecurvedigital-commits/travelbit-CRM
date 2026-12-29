@@ -6,6 +6,7 @@ import { AuthProvider } from './contexts/AuthContext';
 import { SocketProvider } from './hooks/useSocket';
 import { ToastProvider } from './components/ui';
 import App from './App';
+import { handleSignupReturn } from './utils/embeddedSignup';
 import './theme/index.css';
 
 document.documentElement.classList.remove('dark');
@@ -24,18 +25,21 @@ const queryClient = new QueryClient({
   },
 });
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <AuthProvider>
-          <ToastProvider>
-            <SocketProvider>
-              <App />
-            </SocketProvider>
-          </ToastProvider>
-        </AuthProvider>
-      </BrowserRouter>
-    </QueryClientProvider>
-  </React.StrictMode>,
-);
+// The WhatsApp connect popup only passes its code back; it must not start the app.
+if (!handleSignupReturn()) {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <AuthProvider>
+            <ToastProvider>
+              <SocketProvider>
+                <App />
+              </SocketProvider>
+            </ToastProvider>
+          </AuthProvider>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </React.StrictMode>,
+  );
+}
