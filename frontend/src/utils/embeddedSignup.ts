@@ -110,7 +110,7 @@ export async function runEmbeddedSignup(appId: string, configId: string): Promis
           settled = true;
           cleanup();
           resolve({ code });
-        }, 4_000);
+        }, 1_000);
       },
       {
         config_id: configId,

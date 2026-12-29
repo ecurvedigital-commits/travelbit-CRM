@@ -22,7 +22,8 @@ import { verifyInstagram, verifyMetaApp, verifyPage } from '../integrations/meta
 import { syncFacebook, syncInstagram, runSyncWithTimeout } from '../integrations/metaSync';
 import { syncImapEmails } from '../integrations/emailSync';
 import { retryWebhook } from './webhooks.routes';
-import { connectCoexistence, embeddedSignupConfig } from '../integrations/coexistence';
+import { connectCoexistence, embeddedSignupConfig, MetaApiError } from '../integrations/coexistence';
+import { logger } from '../lib/logger';
 import { automationSettingsSchema } from '../services/automation/settingsSchema';
 
 const r = Router();
@@ -267,7 +268,9 @@ r.post(
       await audit(req, 'INTEGRATION_SAVED', 'Integration', body.line, { coexistence: true, ok: result.ok, sync: result.sync });
       res.json(result);
     } catch (e) {
-      throw badRequest((e as Error).message);
+      const reason = (e as Error).message;
+      logger.error({ line: body.line, reason, meta: e instanceof MetaApiError ? e.meta : undefined }, 'WhatsApp Business app connect failed');
+      throw badRequest(reason);
     }
   }),
 );

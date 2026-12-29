@@ -18,14 +18,45 @@ import { logger } from '../lib/logger';
 
 const GRAPH = 'https://graph.facebook.com/v24.0';
 
+/** An error answered by Meta, with what is needed to trace it. Never holds the code, the secret or a token. */
+export class MetaApiError extends Error {
+  constructor(
+    message: string,
+    public meta: { path: string; status: number; message?: string; type?: string; code?: number; subcode?: number; fbtraceId?: string },
+  ) {
+    super(message);
+    this.name = 'MetaApiError';
+  }
+}
+
+interface MetaErrorBody {
+  message?: string;
+  error_user_msg?: string;
+  type?: string;
+  code?: number;
+  error_subcode?: number;
+  fbtrace_id?: string;
+}
+
 async function call<T>(path: string, token: string | null, init?: RequestInit): Promise<T> {
   const res = await fetch(`${GRAPH}${path}`, {
     ...init,
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json', ...(init?.headers || {}) },
     signal: AbortSignal.timeout(20_000),
   });
-  const body = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; error_user_msg?: string } };
-  if (!res.ok) throw new Error(body?.error?.error_user_msg || body?.error?.message || `Meta API error ${res.status}`);
+  const body = (await res.json().catch(() => ({}))) as T & { error?: MetaErrorBody };
+  if (!res.ok) {
+    const e = body?.error;
+    throw new MetaApiError(e?.error_user_msg || e?.message || `Meta API error ${res.status}`, {
+      path: path.split('?')[0], // the query holds the app secret and the code
+      status: res.status,
+      message: e?.message,
+      type: e?.type,
+      code: e?.code,
+      subcode: e?.error_subcode,
+      fbtraceId: e?.fbtrace_id,
+    });
+  }
   return body;
 }
 
@@ -50,7 +81,8 @@ export async function connectCoexistence(
   const app = await getCredentials<MetaAppConfig>('meta_app');
   if (!app?.config.appId || !app.config.appSecret) throw new Error('Save the Meta app (App ID and App secret) first');
 
-  // 1. code → business token (the code lives 5 minutes)
+  // 1. code → business token (the code lives 5 minutes and works once, so this is never retried).
+  //    Meta documents only these three parameters for Embedded Signup codes: no redirect_uri.
   const q = new URLSearchParams({ client_id: app.config.appId, client_secret: app.config.appSecret, code: input.code });
   const { access_token: token } = await call<{ access_token: string }>(`/oauth/access_token?${q}`, null);
   if (!token) throw new Error('Meta did not return an access token');

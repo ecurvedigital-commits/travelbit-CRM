@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, CheckCircle2, Copy, Eye, EyeOff, KeyRound, Pencil, Plus, RefreshCw, Smartphone, Trash2, Webhook, XCircle } from 'lucide-react';
-import { api } from '../services/api';
+import { api, refreshSession } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Select, Textarea, useToast } from '../components/ui';
 import { FacebookIcon, GmailIcon, InstagramIcon, WhatsAppIcon } from '../components/ChannelIcons';
@@ -1141,7 +1141,9 @@ function CoexistenceConnect({ line, onDone }: { line: 'whatsapp' | 'whatsapp2'; 
       const { appId, configId } = cfg.data ?? {};
       if (!appId || !configId) throw new Error('Add the App ID and the Embedded Signup configuration ID in the Meta app card first');
       const r = await runEmbeddedSignup(appId, configId);
-      return api.post<{ ok: boolean; detail: string; sync?: Record<string, string> }>('/settings/integrations/whatsapp-coexistence/connect', { line, ...r });
+      // Facebook's code works once: renew the login first (it may have expired while the popup was open), then send the code a single time.
+      if (!(await refreshSession())) throw new Error('Your login has expired. Log in again, then connect WhatsApp.');
+      return api.postOnce<{ ok: boolean; detail: string; sync?: Record<string, string> }>('/settings/integrations/whatsapp-coexistence/connect', { line, ...r });
     },
     onSuccess: (r) => {
       onDone(r);

@@ -73,6 +73,8 @@ async function request<T>(method: string, url: string, body?: unknown, retry = t
 }
 
 export const api = {
+  /** A POST that is never sent twice, for bodies that work only once. Call refreshSession() first: a 401 is not retried. */
+  postOnce: <T>(url: string, body?: unknown) => request<T>('POST', url, body ?? {}, false),
   get: <T>(url: string) => request<T>('GET', url),
   post: <T>(url: string, body?: unknown) => request<T>('POST', url, body ?? {}),
   put: <T>(url: string, body?: unknown) => request<T>('PUT', url, body ?? {}),
