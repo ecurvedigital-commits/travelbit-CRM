@@ -28,6 +28,11 @@ export const PROVIDER_FIELDS: Record<Provider, FieldDef[]> = {
     { key: 'verifyToken', label: 'Webhook verify token (any text you choose)', secret: true },
     { key: 'systemUserToken', label: 'System user access token (never expires)', secret: true },
     { key: 'embeddedSignupConfigId', label: "Embedded Signup configuration ID (for 'Connect WhatsApp Business app')", optional: true },
+    // Meta refuses WhatsApp Business app signup for numbers owned by the same business as the app.
+    // These three name a second app (another Tech Provider business) used only for that signup.
+    { key: 'waSignupAppId', label: 'WhatsApp signup app ID (only if a second app connects the number)', optional: true },
+    { key: 'waSignupAppSecret', label: 'WhatsApp signup app secret', secret: true, optional: true },
+    { key: 'waSignupConfigId', label: 'WhatsApp signup configuration ID', optional: true },
   ],
   whatsapp: waFields('number 1'),
   whatsapp2: waFields('number 2'),
@@ -142,12 +147,16 @@ export interface MetaAppConfig {
   verifyToken?: string;
   systemUserToken?: string;
   embeddedSignupConfigId?: string;
+  waSignupAppId?: string;
+  waSignupAppSecret?: string;
+  waSignupConfigId?: string;
 }
 
 /** Every App secret configured anywhere: a webhook is genuine if it is signed with any of them. */
 export async function metaAppSecrets(): Promise<string[]> {
   const rows = await Promise.all((['meta_app', 'whatsapp', 'whatsapp2', 'meta_leads'] as Provider[]).map((p) => getCredentials<{ appSecret?: string }>(p)));
-  return [...new Set(rows.map((r) => r?.config.appSecret).filter((s): s is string => !!s))];
+  const signupSecret = (rows[0]?.config as MetaAppConfig | undefined)?.waSignupAppSecret;
+  return [...new Set([...rows.map((r) => r?.config.appSecret), signupSecret].filter((s): s is string => !!s))];
 }
 
 /** Every webhook verify token configured anywhere (plus the legacy env one). */

@@ -12,7 +12,7 @@
  *   5. asks Meta to sync contacts and up to 6 months of chat history (must be within 24h).
  * The number is NOT registered: it is already registered by the Business app.
  */
-import { getCredentials, saveCredentials, setStatus, type MetaAppConfig, type WhatsAppLine } from './registry';
+import { getCredentials, saveCredentials, setStatus, WHATSAPP_LINES, type MetaAppConfig, type WhatsAppLine } from './registry';
 import { verifyWhatsApp } from './whatsapp';
 import { logger } from '../lib/logger';
 
@@ -60,10 +60,22 @@ async function call<T>(path: string, token: string | null, init?: RequestInit): 
   return body;
 }
 
+/**
+ * The app that runs the signup: the second ("signup") app when one is saved, else the main Meta app.
+ * `external` means webhooks must be redirected here, because that app's own callback is elsewhere.
+ */
+function signupApp(cfg?: MetaAppConfig) {
+  if (cfg?.waSignupAppId) {
+    return { appId: cfg.waSignupAppId, appSecret: cfg.waSignupAppSecret, configId: cfg.waSignupConfigId, external: true };
+  }
+  return { appId: cfg?.appId, appSecret: cfg?.appSecret, configId: cfg?.embeddedSignupConfigId, external: false };
+}
+
 /** What the Settings page needs to open the popup. */
 export async function embeddedSignupConfig(): Promise<{ appId: string | null; configId: string | null }> {
   const app = await getCredentials<MetaAppConfig>('meta_app');
-  return { appId: app?.config.appId || null, configId: app?.config.embeddedSignupConfigId || null };
+  const s = signupApp(app?.config);
+  return { appId: s.appId || null, configId: s.configId || null };
 }
 
 interface PhoneRow {
@@ -79,11 +91,19 @@ export async function connectCoexistence(
   input: { code: string; redirectUri?: string; wabaId?: string; phoneNumberId?: string },
 ): Promise<{ ok: boolean; detail: string; phoneNumberId?: string; displayNumber?: string; sync: Record<string, string> }> {
   const app = await getCredentials<MetaAppConfig>('meta_app');
-  if (!app?.config.appId || !app.config.appSecret) throw new Error('Save the Meta app (App ID and App secret) first');
+  const signup = signupApp(app?.config);
+  if (!signup.appId || !signup.appSecret) {
+    throw new Error(signup.external ? 'Save the WhatsApp signup app secret first' : 'Save the Meta app (App ID and App secret) first');
+  }
+  // Checked before the one-time code is spent.
+  const callback = signup.external && input.redirectUri ? `${new URL(input.redirectUri).origin}/api/webhooks/meta` : undefined;
+  if (signup.external && (!callback || !app?.config.verifyToken)) {
+    throw new Error('A second signup app needs the CRM address and the webhook verify token under Meta app');
+  }
 
   // 1. code → business token (the code lives 5 minutes and works once, so this is never retried).
   //    redirect_uri must be the one the popup was opened with, or Meta answers 100 / 36008.
-  const q = new URLSearchParams({ client_id: app.config.appId, client_secret: app.config.appSecret, code: input.code });
+  const q = new URLSearchParams({ client_id: signup.appId, client_secret: signup.appSecret, code: input.code });
   if (input.redirectUri) q.set('redirect_uri', input.redirectUri);
   const { access_token: token } = await call<{ access_token: string }>(`/oauth/access_token?${q}`, null);
   if (!token) throw new Error('Meta did not return an access token');
@@ -92,7 +112,7 @@ export async function connectCoexistence(
   let wabaId = input.wabaId;
   if (!wabaId) {
     const dbg = await call<{ data?: { granular_scopes?: { scope: string; target_ids?: string[] }[] } }>(
-      `/debug_token?${new URLSearchParams({ input_token: token, access_token: `${app.config.appId}|${app.config.appSecret}` })}`,
+      `/debug_token?${new URLSearchParams({ input_token: token, access_token: `${signup.appId}|${signup.appSecret}` })}`,
       null,
     );
     const scopes = dbg.data?.granular_scopes ?? [];
@@ -108,17 +128,27 @@ export async function connectCoexistence(
     `/${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app,platform_type`,
     token,
   );
-  const phone =
-    phones.data.find((p) => p.id === input.phoneNumberId) ?? phones.data.find((p) => p.is_on_biz_app) ?? (phones.data.length === 1 ? phones.data[0] : undefined);
-  if (!phone) throw new Error('No WhatsApp Business app number was found in the connected account');
+  // A number already saved on the other line is never saved a second time.
+  const others = await Promise.all(WHATSAPP_LINES.filter((l) => l !== line).map((l) => getCredentials<{ phoneNumberId?: string }>(l)));
+  const taken = new Set(others.filter((c) => c?.status === 'CONNECTED').map((c) => c?.config.phoneNumberId));
+  const free = phones.data.filter((p) => !taken.has(p.id));
+  if (input.phoneNumberId && taken.has(input.phoneNumberId)) throw new Error('This number is already connected as the other WhatsApp number');
+  const phone = input.phoneNumberId
+    ? free.find((p) => p.id === input.phoneNumberId)
+    : (free.find((p) => p.is_on_biz_app) ?? (free.length === 1 ? free[0] : undefined));
+  if (!phone) throw new Error('No new WhatsApp Business app number was found in the connected account');
 
   // 3. webhooks for this WABA come to our app
-  await call(`/${wabaId}/subscribed_apps`, token, { method: 'POST' });
+  await call(`/${wabaId}/subscribed_apps`, token, {
+    method: 'POST',
+    ...(callback ? { body: JSON.stringify({ override_callback_uri: callback, verify_token: app?.config.verifyToken }) } : {}),
+  });
 
   // 4. save + verify the line. The signup token may expire (e.g. 60 days); when the never-expiring
   //    System user token can reach this number, the line uses that one instead.
   const displayNumber = phone.display_phone_number?.replace(/[^\d+]/g, '') || undefined;
-  const systemToken = app.config.systemUserToken;
+  //    The System user token belongs to the main app, so it is not used with a second signup app.
+  const systemToken = signup.external ? undefined : app?.config.systemUserToken;
   const systemWorks = systemToken ? await call(`/${phone.id}?fields=id`, systemToken).then(() => true, () => false) : false;
   await saveCredentials(
     line,
