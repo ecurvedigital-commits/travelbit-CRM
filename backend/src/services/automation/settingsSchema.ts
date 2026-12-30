@@ -72,6 +72,13 @@ export const automationSettingsSchema = z
         emails: z.array(z.string().trim().toLowerCase().email()).max(10),
       })
       .partial(),
+    monthlyReport: z
+      .object({
+        enabled: z.boolean(),
+        time: hhmm,
+        emails: z.array(z.string().trim().toLowerCase().email()).max(10),
+      })
+      .partial(),
     ai: z
       .object({
         autoExtract: z.boolean(),

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Filter, MessageCircle, MessagesSquare, Phone, Save, Trash2, X } from 'lucide-react';
@@ -8,7 +8,7 @@ import { useLookups, salesUsers } from '../hooks/useLookups';
 import { Card, Empty, ErrorBox, Loading, PageHeader, Pagination, Select, useToast } from '../components/ui';
 import { EnquiryStatus } from '../components/StatusChip';
 import { LeadTierBadge } from '../components/AutomationBits';
-import { ago, dateTime, telLink, waLink } from '../utils/format';
+import { ago, customerDisplayName, dateTime, telLink, waLink } from '../utils/format';
 import { ENQUIRY_STATUSES, SOURCES, GROUP_SIZES, groupLabel } from '../utils/labels';
 import { chatLink, sourceToTab } from '../utils/channels';
 
@@ -38,6 +38,50 @@ export default function Enquiries() {
   const canChat = can('inbox.use');
 
   const filters = useMemo(() => Object.fromEntries(FILTER_KEYS.map((k) => [k, sp.get(k) || undefined])), [sp]);
+  const [searchText, setSearchText] = useState(filters.q ?? '');
+  const [suggestText, setSuggestText] = useState('');
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setSearchText(filters.q ?? '');
+  }, [filters.q]);
+
+  // 1-second debounce: auto-filters the Enquiries table when the user pauses typing.
+  useEffect(() => {
+    const trimmed = searchText.trim();
+    if (trimmed === (filters.q ?? '')) return;
+    const t = setTimeout(() => set('q', trimmed || undefined), 1000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchText]);
+
+  // Fast 250ms debounce for live search suggestions dropdown (no Enter needed).
+  useEffect(() => {
+    const trimmed = searchText.trim();
+    if (trimmed.length < 2) {
+      setSuggestText('');
+      return;
+    }
+    const t = setTimeout(() => setSuggestText(trimmed), 250);
+    return () => clearTimeout(t);
+  }, [searchText]);
+
+  useEffect(() => {
+    const onDoc = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) setShowSuggestions(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, []);
+
+  const suggestions = useQuery<{ items: any[] }>({
+    queryKey: ['enquiries', 'suggest', suggestText],
+    queryFn: () => api.get(`/enquiries${qs({ q: suggestText, pageSize: 6 })}`),
+    enabled: showSuggestions && suggestText.length >= 2,
+    staleTime: 10_000,
+  });
+
   const set = (k: string, v?: string) => {
     const next = new URLSearchParams(sp);
     if (v) next.set(k, v);
@@ -136,7 +180,68 @@ export default function Enquiries() {
 
       <Card bodyClass="p-0">
         <div className="flex flex-wrap items-center gap-2 border-b border-ink-line p-3 dark:border-navy-600">
-          <input className="input max-w-xs" placeholder="Search name, phone, email, ID, package…" defaultValue={filters.q} onKeyDown={(e) => e.key === 'Enter' && set('q', (e.target as HTMLInputElement).value.trim())} onBlur={(e) => e.target.value.trim() !== (filters.q ?? '') && set('q', e.target.value.trim())} />
+          <div ref={searchBoxRef} className="relative w-full max-w-xs">
+            <input
+              className="input pr-8"
+              placeholder="Search name, phone, email, ID, package…"
+              value={searchText}
+              onFocus={() => setShowSuggestions(true)}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                setShowSuggestions(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setShowSuggestions(false);
+                  set('q', searchText.trim() || undefined);
+                } else if (e.key === 'Escape') {
+                  setShowSuggestions(false);
+                }
+              }}
+            />
+            {searchText && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearchText('');
+                  setSuggestText('');
+                  setShowSuggestions(false);
+                  set('q', undefined);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-faint hover:bg-slate-100 hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {showSuggestions && searchText.trim().length >= 2 && (
+              <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-xl border border-ink-line bg-white shadow-lift dark:border-navy-600 dark:bg-navy-800">
+                {suggestions.isFetching && !suggestions.data ? (
+                  <div className="px-3 py-2.5 text-xs text-ink-muted">Searching…</div>
+                ) : !suggestions.data?.items?.length ? (
+                  <div className="px-3 py-2.5 text-xs text-ink-muted">No matching enquiries</div>
+                ) : (
+                  suggestions.data.items.map((s) => (
+                    <Link
+                      key={s.id}
+                      to={`/enquiries/${s.id}`}
+                      onClick={() => setShowSuggestions(false)}
+                      className="flex items-center justify-between gap-2 border-b border-ink-line/50 px-3 py-2 text-left text-xs last:border-0 hover:bg-mint-soft dark:hover:bg-navy-700"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-ink dark:text-white">{customerDisplayName(s.customer)}</div>
+                        <div className="truncate text-[11px] text-ink-faint">
+                          {s.code} · {s.customer?.phone ?? s.customer?.email ?? '—'}
+                          {s.package?.name || s.packageInterest ? ` · ${s.package?.name ?? s.packageInterest}` : ''}
+                        </div>
+                      </div>
+                      <EnquiryStatus status={s.status} />
+                    </Link>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
           <select className="input w-auto" value={filters.followUp ?? ''} onChange={(e) => set('followUp', e.target.value)}>
             <option value="">Any follow-up</option>
             <option value="today">Follow-up today</option>
@@ -290,7 +395,7 @@ export default function Enquiries() {
                           <div className="text-xs text-ink-faint">{ago(e.createdAt)}</div>
                         </td>
                         <td>
-                          <div className="font-medium text-ink dark:text-white">{e.customer?.name ?? '—'}</div>
+                          <div className="font-medium text-ink dark:text-white">{customerDisplayName(e.customer, '—')}</div>
                           <div className="text-xs text-ink-faint">{e.customer?.phone ?? e.customer?.email}</div>
                         </td>
                         <td className="max-w-[260px]">

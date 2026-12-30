@@ -433,6 +433,40 @@ function LeadReportActions({ manage }: { manage: boolean }) {
   );
 }
 
+function MonthlyReportActions({ manage }: { manage: boolean }) {
+  const toast = useToast();
+  const [preview, setPreview] = useState<{ subject?: string; text?: string; to?: string[] } | null>(null);
+  const run = useMutation({
+    mutationFn: (p: boolean) => api.post<{ subject?: string; text?: string; to?: string[]; sent?: number; recipients?: number; results?: { to: string; sent: boolean; reason?: string }[] }>('/automations/monthly-report/send-now', { preview: p }),
+    onSuccess: (r, p) => {
+      if (p) return setPreview(r);
+      if (!r.recipients) toast.error('No recipient email configured');
+      else if (r.sent === r.recipients) toast.success(`Monthly report emailed to ${r.sent} recipient(s)`);
+      else toast.error(`Sent ${r.sent}/${r.recipients}: ${(r.results ?? []).filter((x) => !x.sent).map((x) => `${x.to} – ${x.reason}`).join('; ')}`);
+    },
+    onError: toast.error,
+  });
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-outline btn-sm" onClick={() => run.mutate(true)} disabled={run.isPending}>
+          Preview last month’s report
+        </button>
+        {manage && (
+          <button className="btn-primary btn-sm" onClick={() => run.mutate(false)} disabled={run.isPending}>
+            Send now
+          </button>
+        )}
+      </div>
+      <span className="block text-xs text-ink-faint">Save settings first – Send now uses the saved emails.</span>
+      <Modal open={!!preview} onClose={() => setPreview(null)} title={preview?.subject ?? 'Monthly full CRM report'} size="lg">
+        <div className="mb-2 text-xs text-ink-muted">To: {preview?.to?.length ? preview.to.join(', ') : 'info@travelbitholidays.co.in'}</div>
+        <pre className="whitespace-pre-wrap text-sm">{preview?.text}</pre>
+      </Modal>
+    </>
+  );
+}
+
 /* ───────── Configuration ───────── */
 function ConfigTab() {
   const { can } = useAuth();
@@ -666,6 +700,20 @@ function ConfigTab() {
               </Field>
             </div>
             <LeadReportActions manage={manage} />
+          </div>
+        </Card>
+        <Card title="Monthly full CRM report (email)">
+          <div className="space-y-3">
+            {tog('monthlyReport', 'enabled', 'Email full monthly report on the 1st of every month', 'Covers the entire previous calendar month: leads, consultants/staff performance, bookings, revenue, margin, collections, outstanding balances, destinations, lost reasons & repeat customers. Runs even when automations are paused.')}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Send at (on 1st of month, IST)">
+                <Input type="time" {...txt('monthlyReport', 'time')} />
+              </Field>
+              <Field label="Recipient emails" hint="Comma separated. Defaults to info@travelbitholidays.co.in.">
+                <Input placeholder="info@travelbitholidays.co.in" {...list('monthlyReport', 'emails')} />
+              </Field>
+            </div>
+            <MonthlyReportActions manage={manage} />
           </div>
         </Card>
         <Card title="Auto-reply to customer messages">

@@ -250,7 +250,15 @@ export function suggestInboxReplies(input: { history: { from: 'customer' | 'agen
     input.customerLanguage
       ? `The customer writes in: ${input.customerLanguage}.`
       : `Only if their messages do not show a language, use ${input.language === 'hinglish' ? 'friendly Hinglish (Hindi in Latin script mixed with English)' : 'clear, friendly Indian English'}.`,
-    'Give up to 3 alternative replies (tone: friendly / detailed / closing). Keep each under 80 words. Do not promise prices, availability or discounts that are not in the context. Ask for missing details (dates, number of travellers, departure city) when needed.',
+    'Give up to 3 alternative replies (tone: friendly / detailed / closing). Keep each under 80 words. Do not promise prices, availability or discounts that are not in the context.',
+    'Always greet with "Hello" or "Hi" (do NOT use "Namaste" or "Namaskar" unless the customer greeted with it first).',
+    'FIRST understand what the customer is actually asking for and reply ONLY to that topic – NEVER send a generic trip questionnaire for non-package queries:',
+    '- Visa query (tourist/business/e-visa/sticker/appointment): ask only visa-relevant details (country, visa type, travel month, number of applicants, passport nationality). Do NOT ask for hotel category, cab, or departure city.',
+    '- Flight / train only: ask only origin, destination, travel date, and number of passengers.',
+    '- Hotel only: ask only city/area, check-in/check-out dates, rooms, and guests.',
+    '- Cab / transport only: ask only pickup, drop, date, and number of passengers.',
+    '- Tour package / yatra / holiday: ask only missing travel dates, number of travellers, and departure city.',
+    '- General question, status update, payment, complaint, or B2B/supplier message: answer that directly and politely without asking for trip details.',
     'Never say or hint that the office is closed, the team is offline or unavailable, or that someone will reply in office hours. Answer the customer directly.',
     'If the context has promisedFollowUp, the customer asked to be contacted later: confirm warmly that we will do so at exactly that time, and do not press for details.',
     'Return JSON {"replies":[{"tone":"","text":""}],"intent":"short","missingInfo":["..."]}.',

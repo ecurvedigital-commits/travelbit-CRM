@@ -9,7 +9,7 @@ import { useLookups, salesUsers } from '../hooks/useLookups';
 import { ErrorBox, Loading, PageHeader, useToast } from '../components/ui';
 import { useStatusChange } from '../components/StatusChanger';
 import { ENQUIRY_STATUSES, SOURCES } from '../utils/labels';
-import { ago, inr, telLink } from '../utils/format';
+import { ago, customerDisplayName, inr, telLink } from '../utils/format';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 interface Column {
@@ -245,7 +245,7 @@ export default function Pipeline() {
                             />
                           )}
                           <Link to={`/enquiries/${e.id}`} className="min-w-0 font-semibold text-ink hover:text-forest dark:text-white">
-                            <span className="block truncate">{e.customer?.name ?? 'Unknown'}</span>
+                            <span className="block truncate">{customerDisplayName(e.customer)}</span>
                           </Link>
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
@@ -255,7 +255,7 @@ export default function Pipeline() {
                               type="button"
                               disabled={deleteOne.isPending}
                               onClick={() => {
-                                if (confirm(`Delete invalid lead ${e.code} (${e.customer?.name ?? 'Unknown'})?`)) {
+                                if (confirm(`Delete invalid lead ${e.code} (${customerDisplayName(e.customer)})?`)) {
                                   deleteOne.mutate(e.id);
                                 }
                               }}

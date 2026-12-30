@@ -8,16 +8,16 @@ import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from 'r
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, Clock, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Reply, Send, Sparkles, StickyNote, Upload, UserRound, X } from 'lucide-react';
+import { ArrowLeft, Clock, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Reply, Send, Settings, Sparkles, StickyNote, Upload, UserRound, X } from 'lucide-react';
 import { api, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
-import { Avatar, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Textarea, useToast } from '../components/ui';
+import { Avatar, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, Textarea, useToast } from '../components/ui';
 import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } from '../components/ChannelIcons';
 import { SendResult, type SendResultData } from '../components/SendResult';
 import { EnquiryStatus } from '../components/StatusChip';
 import { Bubble, isUnsent } from '../components/Bubble';
 import { emailSubject } from '../components/EmailCard';
-import { ago, renderVars, telLink, unfilledVars, waLink } from '../utils/format';
+import { ago, customerDisplayName, isPlaceholderName, renderVars, telLink, unfilledVars, waLink } from '../utils/format';
 import { SOURCES } from '../utils/labels';
 import { CHANNEL_TABS, chatLink, conversationChannelToTab, sourceToTab, tabByKey, type ChannelTab, type ReplyVia, type StatusKey } from '../utils/channels';
 
@@ -88,84 +88,78 @@ function Workspace({ customerId }: { customerId?: string }) {
   const canSyncTab = tab.key === 'gmail' || tab.key === 'facebook' || tab.key === 'instagram' || tab.key === 'whatsapp';
 
   return (
-    <div>
-      <PageHeader
-        eyebrow="Chat"
-        title={
-          <span className="flex items-center gap-2">
-            {tab.icon('h-6 w-6')} {tab.label}
-          </span>
-        }
-        subtitle={tab.subtitle}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {switchableLines && switchableLines.length > 0 && (
-              <select
-                className="input !w-auto !py-1.5 text-xs font-medium"
-                value={accountFilter}
-                onChange={(e) => setAccountFilter(e.target.value)}
-                aria-label="Switch account"
-              >
-                <option value="">All {tab.key === 'gmail' ? 'email accounts' : 'WhatsApp lines'}</option>
-                {switchableLines.map((l) => (
-                  <option key={l.key} value={l.key}>
-                    {l.label} ({l.status === 'CONNECTED' ? 'Online' : 'Offline'})
-                  </option>
-                ))}
-              </select>
-            )}
-            {canSyncTab && (
-              <button type="button" className="btn-outline btn-sm" disabled={sync.isPending} onClick={() => sync.mutate()}>
-                <RefreshCw className={`h-3.5 w-3.5 ${sync.isPending ? 'animate-spin' : ''}`} /> {sync.isPending ? 'Syncing…' : 'Sync old data'}
-              </button>
-            )}
-            {tab.key === 'whatsapp' && (
-              <button type="button" className="btn-outline btn-sm" onClick={() => setImportModal(true)}>
-                <Upload className="h-3.5 w-3.5" /> Import old chat
-              </button>
-            )}
-            {tab.key === 'phone' && (
-              <button type="button" className="btn-primary btn-sm" onClick={() => setPhoneModal(true)}>
-                <Plus className="h-3.5 w-3.5" /> Add Phone Lead
-              </button>
-            )}
-            {can('settings.system') && (
-              <Link to="/settings?tab=integrations" className="btn-outline btn-sm">
-                Configure channels
-              </Link>
-            )}
-          </div>
-        }
-      />
-
-      {/* Channel tabs */}
-      <div className="scroll-thin mb-3 flex gap-1.5 overflow-x-auto pb-1">
-        {CHANNEL_TABS.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => goTab(t.key)}
-            className={clsx(
-              'inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold transition',
-              tab.key === t.key ? 'border-forest bg-forest text-white shadow-sm' : 'border-ink-line bg-white text-ink-body hover:bg-mint-soft dark:bg-navy-800',
-            )}
-          >
-            <span className={clsx('grid h-5 w-5 place-items-center rounded-md', tab.key === t.key && 'bg-white text-forest')}>{t.icon('h-3.5 w-3.5')}</span>
-            {t.label}
-            {t.status && <span className={clsx('h-2 w-2 rounded-full', isOn(t.status) ? 'bg-emerald-400' : 'bg-slate-300')} title={isOn(t.status) ? 'Connected' : 'Not connected'} />}
-          </button>
-        ))}
+    <div className="flex h-full min-h-0 flex-col bg-white dark:bg-navy-900">
+      {/* Slim single-row channel & action toolbar */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-ink-line bg-white px-2.5 py-1.5 dark:bg-navy-900">
+        <div className="scroll-thin flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {CHANNEL_TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => goTab(t.key)}
+              className={clsx(
+                'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition',
+                tab.key === t.key ? 'border-forest bg-forest text-white shadow-sm' : 'border-ink-line bg-white text-ink-body hover:bg-mint-soft dark:bg-navy-800',
+              )}
+            >
+              <span className={clsx('grid h-4 w-4 place-items-center rounded-md', tab.key === t.key && 'bg-white text-forest')}>{t.icon('h-3.5 w-3.5')}</span>
+              <span>{t.label}</span>
+              {t.status && <span className={clsx('h-1.5 w-1.5 rounded-full', isOn(t.status) ? 'bg-emerald-400' : 'bg-slate-300')} title={isOn(t.status) ? 'Connected' : 'Not connected'} />}
+            </button>
+          ))}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {switchableLines && switchableLines.length > 0 && (
+            <select
+              className="input hidden !w-auto max-w-[180px] !py-1 text-xs font-medium md:block"
+              value={accountFilter}
+              onChange={(e) => setAccountFilter(e.target.value)}
+              aria-label="Switch account"
+            >
+              <option value="">All {tab.key === 'gmail' ? 'email accounts' : 'WhatsApp lines'}</option>
+              {switchableLines.map((l) => (
+                <option key={l.key} value={l.key}>
+                  {l.label} ({l.status === 'CONNECTED' ? 'Online' : 'Offline'})
+                </option>
+              ))}
+            </select>
+          )}
+          {canSyncTab && (
+            <button type="button" className="btn-outline btn-sm !px-2" disabled={sync.isPending} onClick={() => sync.mutate()} title="Sync old data">
+              <RefreshCw className={`h-3.5 w-3.5 ${sync.isPending ? 'animate-spin' : ''}`} />
+              <span className="hidden xl:inline">{sync.isPending ? 'Syncing…' : 'Sync'}</span>
+            </button>
+          )}
+          {tab.key === 'whatsapp' && (
+            <button type="button" className="btn-outline btn-sm !px-2" onClick={() => setImportModal(true)} title="Import old WhatsApp chat">
+              <Upload className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Import</span>
+            </button>
+          )}
+          {tab.key === 'phone' && (
+            <button type="button" className="btn-primary btn-sm !px-2.5" onClick={() => setPhoneModal(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Add Phone Lead</span>
+            </button>
+          )}
+          {can('settings.system') && (
+            <Link to="/settings?tab=integrations" className="btn-outline btn-sm !px-2" title="Configure channels" aria-label="Configure channels">
+              <Settings className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">Configure</span>
+            </Link>
+          )}
+        </div>
       </div>
 
       {status.data && <ChannelNotice tab={tab} on={isOn(tab.status)} canConfigure={can('settings.system')} />}
 
-      <div className="card grid h-[calc(100vh-260px)] min-h-[500px] overflow-hidden lg:grid-cols-[340px_minmax(0,1fr)]">
-        <aside className={clsx('flex min-h-0 min-w-0 flex-col border-r border-ink-line', customerId && 'hidden lg:flex')}>
-          <div className="space-y-2 border-b border-ink-line p-3">
-            <input className="input" placeholder="Search name, phone or email…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)]">
+        <aside className={clsx('flex min-h-0 min-w-0 flex-col border-r border-ink-line bg-white dark:bg-navy-900', customerId && 'hidden lg:flex')}>
+          <div className="space-y-1.5 border-b border-ink-line px-2.5 py-2">
+            <input className="input !py-1.5 text-sm" placeholder="Search name, phone or email…" value={q} onChange={(e) => setQ(e.target.value)} />
             <div className="flex items-center justify-between text-xs text-ink-muted">
               <span>{contacts.data ? `${contacts.data.items.length} ${contacts.data.items.length === 1 ? 'customer' : 'customers'}` : ' '}</span>
-              <button className={clsx('chip !py-1 transition', unread ? 'bg-wa text-white shadow-sm' : 'bg-slate-100 text-ink-body hover:bg-mint-soft')} onClick={() => setUnread((u) => !u)}>
+              <button className={clsx('chip !py-0.5 transition', unread ? 'bg-wa text-white shadow-sm' : 'bg-slate-100 text-ink-body hover:bg-mint-soft')} onClick={() => setUnread((u) => !u)}>
                 Unread only
               </button>
             </div>
@@ -478,8 +472,8 @@ function ChannelNotice({ tab, on, canConfigure }: { tab: ChannelTab; on: boolean
   }
   if (!body) return null;
   return (
-    <div className="mb-3">
-      <Notice tone={tone}>{body}</Notice>
+    <div className={clsx('shrink-0 border-b px-3 py-1 text-[11px] leading-snug', tone === 'warn' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-sky-200 bg-sky-50 text-sky-900')}>
+      {body}
     </div>
   );
 }
@@ -488,13 +482,14 @@ function ContactRow({ it, active, showSource, onOpen }: { it: any; active: boole
   const m = it.lastMessage;
   const e = it.enquiry;
   const srcTab = tabByKey(sourceToTab(e?.source));
+  const label = customerDisplayName(it.customer);
   return (
-    <button onClick={onOpen} className={clsx('flex w-full items-start gap-3 border-b border-ink-line/60 px-3 py-3 text-left transition-colors hover:bg-mint-soft', active && 'bg-mint/60')}>
-      <Avatar name={it.customer.name} />
+    <button onClick={onOpen} className={clsx('flex w-full items-start gap-2.5 border-b border-ink-line/60 px-2.5 py-2 text-left transition-colors hover:bg-mint-soft', active && 'bg-mint/60', it.unread > 0 && !active && 'bg-emerald-50/40')}>
+      <Avatar name={label} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate font-semibold text-ink">{it.customer.name}</span>
-          <span className="shrink-0 text-[10px] text-ink-faint">{it.lastActivityAt ? ago(it.lastActivityAt) : ''}</span>
+          <span className={clsx('truncate text-ink', it.unread > 0 ? 'font-bold' : 'font-semibold')}>{label}</span>
+          <span className={clsx('shrink-0 text-[10px]', it.unread > 0 ? 'font-bold text-wa' : 'text-ink-faint')}>{it.lastActivityAt ? ago(it.lastActivityAt) : ''}</span>
         </div>
         <div className="flex items-center gap-1.5 text-xs text-ink-muted">
           {m ? (
@@ -702,19 +697,31 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <header className="flex flex-wrap items-center gap-3 border-b border-ink-line px-4 py-3">
+      <header className="flex shrink-0 items-center gap-2 border-b border-ink-line bg-white px-3 py-1.5 dark:bg-navy-900">
         <Link to={`/inbox?tab=${tab.key}`} className="lg:hidden" aria-label="Back">
           <ArrowLeft className="h-5 w-5" />
         </Link>
-        <Avatar name={c.name} />
+        <Avatar name={customerDisplayName(c)} />
         <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold text-ink">{c.name}</div>
-          <div className="truncate text-xs text-ink-muted">{[c.phone, c.email, c.city].filter(Boolean).join(' · ') || 'No contact details'}</div>
+          <div className="flex items-center gap-2">
+            <span className="truncate text-sm font-semibold text-ink">{customerDisplayName(c)}</span>
+            {!!c.enquiries.length && (
+              <div className="scroll-thin hidden min-w-0 items-center gap-1 overflow-x-auto md:flex">
+                {c.enquiries.map((e: any) => (
+                  <Link key={e.id} to={`/enquiries/${e.id}`} className="flex shrink-0 items-center gap-1 rounded-full border border-ink-line px-1.5 py-0 text-[11px] hover:bg-mint-soft" title={e.packageInterest ?? ''}>
+                    {tabByKey(sourceToTab(e.source)).key !== 'all' && tabByKey(sourceToTab(e.source)).icon('h-3 w-3')}
+                    {e.code} <EnquiryStatus status={e.status} />
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="truncate text-[11px] text-ink-muted">{[isPlaceholderName(c.name) ? null : c.phone, c.email, c.city].filter(Boolean).join(' · ') || 'No contact details'}</div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {c.phone && (
-            <a href={telLink(c.phone)} className="btn-outline btn-sm" onClick={() => setVia('CALL')} title="Starts the call on this device, then log the outcome below">
-              <Phone className="h-3.5 w-3.5" /> Call now
+            <a href={telLink(c.phone)} className="btn-outline btn-sm !px-2" onClick={() => setVia('CALL')} title="Starts the call on this device, then log the outcome below">
+              <Phone className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Call</span>
             </a>
           )}
           {phone && (
@@ -726,36 +733,26 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
             <UserRound className="h-4 w-4" />
           </Link>
         </div>
-        {!!c.enquiries.length && (
-          <div className="flex w-full flex-wrap gap-1">
-            {c.enquiries.map((e: any) => (
-              <Link key={e.id} to={`/enquiries/${e.id}`} className="flex items-center gap-1 rounded-full border border-ink-line px-2 py-0.5 text-xs hover:bg-mint-soft" title={e.packageInterest ?? ''}>
-                {tabByKey(sourceToTab(e.source)).key !== 'all' && tabByKey(sourceToTab(e.source)).icon('h-3 w-3')}
-                {e.code} <EnquiryStatus status={e.status} />
-              </Link>
-            ))}
-          </div>
-        )}
       </header>
 
       {unsentCount > 0 && (
-        <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-900">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1 text-xs text-amber-900">
           <span>{unsentCount} message(s) here were not sent.</span>
           <button type="button" className="font-semibold text-red-700 underline" disabled={delUnsent.isPending} onClick={() => confirm(`Delete all ${unsentCount} unsent message(s) with ${c.name}?`) && delUnsent.mutate()}>
             Delete all unsent
           </button>
         </div>
       )}
-      <div className={clsx('scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto p-4 dark:bg-navy-900', via === 'EMAIL' ? 'bg-white' : 'bg-[#F4F1EA]')}>
+      <div className={clsx('scroll-thin min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 py-2.5 sm:px-4 dark:bg-navy-900', via === 'EMAIL' ? 'bg-white' : 'bg-[#F4F1EA]')}>
         {data.messages.length ? (
           data.messages.map((m: any) => <Bubble key={m.id} m={m} contact={c} latestEmail={m.id === lastEmail?.id} onDelete={(id) => delMsg.mutate(id)} onAiParse={ai.data?.available && ai.data.features?.attachmentParseEnabled !== false ? (id) => parse.mutate(id) : undefined} aiBusy={parse.isPending && parse.variables === m.id} />)
         ) : (
-          <Empty title={`No messages with ${c.name.split(' ')[0]} yet`} hint="Start the conversation below. Everything you send or log is saved here for the whole team." />
+          <Empty title={`No messages with ${customerDisplayName(c).split(' ')[0]} yet`} hint="Start the conversation below. Everything you send or log is saved here for the whole team." />
         )}
         <div ref={end} />
       </div>
 
-      <footer className="space-y-2 border-t border-ink-line p-3">
+      <footer className="shrink-0 space-y-1 border-t border-ink-line bg-white px-3 py-1.5 dark:bg-navy-900">
         <SendResult result={result} label={sentLabel} />
         <ServiceWindowBadge via={via} window={data.serviceWindow?.[via]} />
         {suggestions && (
@@ -780,7 +777,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
           </div>
         )}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Reply via</span>
+          <span className="mr-0.5 text-[10px] font-semibold uppercase tracking-wider text-ink-faint">Reply via</span>
           {vias.map((x) => {
             const reason = disabledReason(x.key);
             return (
@@ -794,7 +791,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
                   setResult(null);
                 }}
                 className={clsx(
-                  'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition',
+                  'inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-semibold transition',
                   via === x.key ? (x.key === 'WHATSAPP' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : x.key === 'NOTE' ? 'border-amber-400 bg-amber-50 text-amber-900' : 'border-forest bg-mint-soft text-forest') : 'border-ink-line bg-white text-ink-body hover:bg-mint-soft dark:bg-navy-800',
                   reason && 'cursor-not-allowed opacity-40',
                 )}
@@ -803,6 +800,7 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
               </button>
             );
           })}
+          {via !== 'EMAIL' && templatePicker('input ml-auto !w-auto max-w-[200px] !py-1 text-xs')}
         </div>
         {lineInfo.lines.length > 1 && (
           <label className="flex items-center gap-2 text-xs text-ink-muted">
@@ -835,7 +833,6 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
             ))}
           </div>
         )}
-        {via !== 'EMAIL' && templatePicker('input')}
         {!!missing.length && (
           <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
             Replace {missing.map((m) => `{{${m}}}`).join(', ')} with the real details before sending.
@@ -929,8 +926,8 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
             <Paperclip className="h-4 w-4" />
           </button>
           <textarea
-            className={clsx('input min-h-[44px]', via === 'NOTE' && '!bg-amber-50/60')}
-            rows={2}
+            className={clsx('input min-h-[40px] !py-2', via === 'NOTE' && '!bg-amber-50/60')}
+            rows={1}
             placeholder={v.placeholder}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -943,12 +940,11 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
               <Sparkles className={clsx('h-4 w-4', suggest.isPending && 'animate-pulse')} />
             </button>
           )}
-          <button className={clsx('shrink-0 self-end', via === 'WHATSAPP' ? 'btn-wa' : 'btn-forest')} disabled={(!text.trim() && !file) || !!missing.length || send.isPending} onClick={submit}>
+          <button className={clsx('shrink-0 self-end', via === 'WHATSAPP' ? 'btn-wa' : 'btn-forest')} disabled={(!text.trim() && !file) || !!missing.length || send.isPending} onClick={submit} title="Send (Ctrl + Enter)">
             <Send className="h-4 w-4" /> <span className="hidden sm:inline">{send.isPending ? 'Sending…' : v.button}</span>
           </button>
         </div>
         )}
-        {via !== 'EMAIL' && <div className="text-[10px] text-ink-faint">Ctrl + Enter to send.</div>}
       </footer>
       <Modal open={!!parsed} onClose={() => setParsed(null)} title="Read with AI">
         {parsed && (

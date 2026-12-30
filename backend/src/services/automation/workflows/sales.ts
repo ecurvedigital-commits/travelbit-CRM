@@ -242,9 +242,50 @@ const AUTO_REPLY_RULE = 'sales.auto_reply';
  */
 const SAYS_OFFLINE = /\b(offline|office\s+(hours?|is\s+closed|band|time)|(abhi|currently|right now)\s+(closed|band|unavailable)|(team|office|consultants?)\s+(is|are)\s+(currently\s+|not\s+)?(closed|unavailable|away|available|online))\b/i;
 
-/** Reply without AI: first asks for the trip details still missing, later confirms each message. */
-async function ackText(customerId: string, first: boolean, brand: string, channel?: Channel | null) {
-  const e = await prisma.enquiry.findFirst({ where: { customerId, deletedAt: null }, orderBy: { createdAt: 'desc' }, select: { travelDateText: true, travelDate: true, paxCount: true, departureCity: true } });
+const PURE_GREETING = /^\s*(?:hi+|hello+|hey+|hlo+|helo+|hii+|namaste|namaskar|pranam|radhe\s+radhe|jai\s+(?:shree|shri|sri)?\s*\w+|good\s+(?:morning|afternoon|evening|night)|assalam\s*alaikum|salam)(?:\s+(?:sir|madam|mam|ma'am|ji|bhai|bhaiya|didi|bro|team|dear|all|mr\.?|mrs\.?|ms\.?|[a-zA-Z]{2,24})){0,3}\s*[!.🙏👋🙂😊,]*\s*$/i;
+const BUSINESS_WORD = /\b(visa|passport|tour|package|trip|yatra|kedarnath|badrinath|char\s*dham|booking|book|price|cost|rate|rates|quote|quotation|hotel|resort|flight|ticket|train|cab|taxi|darshan|heli|helicopter|itinerary|offer|details?|plan|budget|honeymoon|family|group|help|query|enquiry|inquiry)\b|\?/i;
+
+/**
+ * True when a message is just a greeting or greeting + person's name (e.g. "Hi", "Hi Rahul",
+ * "Hello Amit ji", "Namaste Deepak bhai") with no business/travel query – left for admin to reply.
+ */
+export function isPersonalGreeting(text?: string | null): boolean {
+  const clean = (text ?? '').trim();
+  if (!clean || clean.length > 60) return false;
+  if (BUSINESS_WORD.test(clean)) return false;
+  return PURE_GREETING.test(clean);
+}
+
+/** Detect what the customer is actually asking for so fallback replies never send a wrong questionnaire. */
+export function detectQueryTopic(text?: string | null): 'visa' | 'flight' | 'hotel' | 'cab' | 'package' | 'general' {
+  const t = (text ?? '').toLowerCase();
+  if (/\b(visa|e-?visa|embassy|vfs|passport\s+stamp|schengen|sticker\s+visa|tourist\s+visa|business\s+visa)\b/.test(t)) return 'visa';
+  if (/\b(flight|flights|air\s*ticket|airfare|pnr|airline|boarding)\b/.test(t) && !/\b(package|tour|yatra|itinerary)\b/.test(t)) return 'flight';
+  if (/\b(hotel|resort|room|rooms|stay|check-?in|check-?out)\b/.test(t) && !/\b(package|tour|yatra|itinerary|cab)\b/.test(t)) return 'hotel';
+  if (/\b(cab|taxi|tempo\s*traveller|car\s*rental|innova|ertiga|pickup|drop)\b/.test(t) && !/\b(package|tour|yatra|hotel)\b/.test(t)) return 'cab';
+  if (/\b(tour|package|yatra|char\s*dham|kedarnath|badrinath|trip|holiday|vacation|honeymoon|itinerary|darshan|heli)\b/.test(t)) return 'package';
+  return 'general';
+}
+
+/** Reply without AI: topic-aware so visa/flight/hotel queries never get asked for unrelated trip details. */
+async function ackText(customerId: string, first: boolean, brand: string, channel?: Channel | null, messageText?: string | null) {
+  const e = await prisma.enquiry.findFirst({ where: { customerId, deletedAt: null }, orderBy: { createdAt: 'desc' }, select: { travelDateText: true, travelDate: true, paxCount: true, departureCity: true, packageInterest: true, specialRequirements: true } });
+  const topic = detectQueryTopic(`${messageText ?? ''}\n${e?.packageInterest ?? ''}\n${e?.specialRequirements ?? ''}`);
+  if (topic === 'visa') {
+    return `Thank you for contacting ${brand} for visa assistance! 🙏 Please share the destination country, visa type (tourist / business / e-visa), travel month, and number of applicants so our team can guide you properly.`;
+  }
+  if (topic === 'flight') {
+    return `Thank you for contacting ${brand}! 🙏 Please share your origin city, destination, travel date(s), and number of passengers for flight options.`;
+  }
+  if (topic === 'hotel') {
+    return `Thank you for contacting ${brand}! 🙏 Please share your city/location, check-in & check-out dates, number of rooms, and guests.`;
+  }
+  if (topic === 'cab') {
+    return `Thank you for contacting ${brand}! 🙏 Please share your pickup location, drop location, travel date, and number of passengers.`;
+  }
+  if (topic === 'general') {
+    return `Thank you for your message! 🙏 We have noted it, and our team will reply to you right here. – ${brand}`;
+  }
   const own = ackIn(await customerLanguage(customerId, channel));
   const missing = [!(e?.travelDateText || e?.travelDate) && 'travel date', !e?.paxCount && 'number of travellers', !e?.departureCity && 'departure city'].filter((x): x is string => !!x);
   if (own) return `${first && missing.length ? own.ask : own.noted} – ${brand}`;
@@ -256,8 +297,9 @@ registerWorkflow('autoReply', async (_p, ctx) => {
   const a = await getSetting('automation');
   if (!a.autoReply.enabled) return { status: 'SKIPPED', summary: 'Auto-reply is off in settings' };
   if (!ctx.messageId) return { status: 'SKIPPED', summary: 'No message on the event' };
-  const msg = await prisma.message.findUnique({ where: { id: ctx.messageId }, select: { id: true, createdAt: true, direction: true, conversationId: true, meta: true, conversation: { select: { channel: true, customerId: true } } } });
+  const msg = await prisma.message.findUnique({ where: { id: ctx.messageId }, select: { id: true, body: true, createdAt: true, direction: true, conversationId: true, meta: true, conversation: { select: { channel: true, customerId: true } } } });
   if (!msg || msg.direction !== 'INBOUND') return { status: 'SKIPPED', summary: 'Message not found' };
+  if (isPersonalGreeting(msg.body)) return { status: 'SKIPPED', summary: 'Personal greeting (Hi / greeting + name) – left for admin to reply' };
   const ch = msg.conversation.channel;
   if (!['WHATSAPP', 'EMAIL', 'INSTAGRAM', 'MESSENGER'].includes(ch)) return { status: 'SKIPPED', summary: `No auto-reply on ${ch.toLowerCase()}` };
   if (ch === 'MESSENGER' && !a.messenger.autoSend) return { status: 'SKIPPED', summary: 'Automatic Facebook messages are switched off' };
@@ -290,7 +332,8 @@ registerWorkflow('autoReply', async (_p, ctx) => {
   if (!text) {
     // staff's own fixed text is in one language, so use it only when the customer's language is unknown
     const detected = await customerLanguage(msg.conversation.customerId, ch);
-    text = (!detected && a.autoReply.fallbackText.trim()) || (await ackText(msg.conversation.customerId, !sentToday, company.shortName, ch));
+    const topic = detectQueryTopic(msg.body);
+    text = (!detected && topic === 'package' && a.autoReply.fallbackText.trim()) || (await ackText(msg.conversation.customerId, !sentToday, company.shortName, ch, msg.body));
     how = 'acknowledgement';
   }
   const asked = (msg.meta as { subject?: string } | null)?.subject?.replace(/^(\s*re:)+\s*/i, '').trim();

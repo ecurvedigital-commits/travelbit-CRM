@@ -13,7 +13,7 @@ export async function requestReview(bookingId: string) {
   });
   const link = `${env.APP_URL}/feedback/${review.token}`;
   const tpl = await prisma.messageTemplate.findUnique({ where: { key: 'feedback_request' } });
-  const text = renderTemplate(tpl?.body || 'Namaste {{customerName}}, thank you for travelling with TravelBit Holidays! Please rate your {{tour}} experience: {{link}}', {
+  const text = renderTemplate(tpl?.body || 'Hello {{customerName}}, thank you for travelling with TravelBit Holidays! Please rate your {{tour}} experience: {{link}}', {
     customerName: b.customer.name.split(' ')[0],
     tour: b.title,
     link,

@@ -639,7 +639,7 @@ r.post(
     const text = renderTemplate(
       req.body.message ||
         tpl?.body ||
-        'Namaste {{customerName}}, please find your quotation for {{packageName}} ({{total}}). View it here: {{link}}\nValid till {{validUntil}}. – {{companyName}}',
+        'Hello {{customerName}}, please find your quotation for {{packageName}} ({{total}}). View it here: {{link}}\nValid till {{validUntil}}. – {{companyName}}',
       {
         customerName: customer.name.split(' ')[0],
         packageName: q.title,

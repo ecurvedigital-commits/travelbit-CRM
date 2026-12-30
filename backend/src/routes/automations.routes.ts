@@ -24,6 +24,7 @@ import { aiStatus } from '../services/automation/gemini';
 import { broadcast } from '../services/automation/workflows/operations';
 import { buildDigest, sendDigest } from '../services/automation/digest';
 import { buildLeadReport, leadReportRecipients, sendLeadReport } from '../services/automation/leadReport';
+import { buildMonthlyReport, monthlyReportRecipients, sendMonthlyReport } from '../services/automation/monthlyReport';
 
 const r = Router();
 
@@ -398,6 +399,20 @@ r.post(
     if ((req.body as { preview: boolean }).preview) return res.json({ ...(await buildLeadReport()), to: await leadReportRecipients(), preview: true });
     const out = await sendLeadReport();
     await audit(req, 'AUTOMATION_LEAD_REPORT', 'LeadReport', out.date, { sent: out.sent, recipients: out.recipients, total: out.total });
+    res.json(out);
+  }),
+);
+
+// ── Monthly full CRM report (1st of each month for the completed previous month) ──
+r.post(
+  '/monthly-report/send-now',
+  manage,
+  validate(z.object({ preview: z.boolean().default(false), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() })),
+  ah(async (req, res) => {
+    const { preview, month } = req.body as { preview: boolean; month?: string };
+    if (preview) return res.json({ ...(await buildMonthlyReport({ month })), to: await monthlyReportRecipients(), preview: true });
+    const out = await sendMonthlyReport({ month });
+    await audit(req, 'AUTOMATION_MONTHLY_REPORT', 'MonthlyReport', out.month, { sent: out.sent, recipients: out.recipients, revenue: out.summary.revenue, leads: out.summary.totalLeads });
     res.json(out);
   }),
 );

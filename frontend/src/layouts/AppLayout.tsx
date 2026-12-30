@@ -75,6 +75,7 @@ export default function AppLayout() {
     return () => window.removeEventListener('keydown', h);
   }, []);
   const loc = useLocation();
+  const isInbox = loc.pathname.startsWith('/inbox');
 
   useEffect(() => {
     setMobileOpen(false);
@@ -171,19 +172,19 @@ export default function AppLayout() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1500px] px-3 py-5 pb-24 sm:px-5 lg:px-7">
+        <main className={isInbox ? 'flex h-[calc(100dvh-4rem)] w-full flex-col overflow-hidden' : 'mx-auto w-full max-w-[1500px] px-3 py-5 pb-24 sm:px-5 lg:px-7'}>
           <Outlet />
         </main>
       </div>
 
       {/* floating quick action on mobile */}
-      {can('enquiry.create') && (
+      {can('enquiry.create') && !isInbox && (
         <button className="fixed bottom-5 right-5 z-30 grid h-14 w-14 place-items-center rounded-full bg-saffron text-navy shadow-lift sm:hidden" onClick={() => setQuickAdd(true)} aria-label="New enquiry">
           <Plus className="h-6 w-6" />
         </button>
       )}
       <QuickAddEnquiry open={quickAdd} onClose={() => setQuickAdd(false)} />
-      {can('assistant.use') && !assistantOpen && <AssistantLauncher onOpen={() => setAssistantOpen(true)} aboveQuickAdd={can('enquiry.create')} inInbox={loc.pathname.startsWith('/inbox')} />}
+      {can('assistant.use') && !assistantOpen && <AssistantLauncher onOpen={() => setAssistantOpen(true)} aboveQuickAdd={can('enquiry.create')} inInbox={isInbox} />}
       {can('assistant.use') && <AssistantPanel open={assistantOpen} onClose={closeAssistant} />}
     </div>
   );

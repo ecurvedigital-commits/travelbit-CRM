@@ -20,7 +20,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Your trip enquiry – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 {{companyName}} se aapki enquiry ({{packageName}}) ke baare mein message kar rahe hain. Kya hum aapko aage ki details bhej dein? Yahin reply kar dijiye.',
+    body: 'Hello {{customerName}} 🙏 {{companyName}} se aapki enquiry ({{packageName}}) ke baare mein message kar rahe hain. Kya hum aapko aage ki details bhej dein? Yahin reply kar dijiye.',
   },
   {
     key: 'scheduled_followup_en',
@@ -28,7 +28,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Your trip enquiry – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 This is {{companyName}} about your enquiry ({{packageName}}). Shall we send you the details? Please reply here.',
+    body: 'Hello {{customerName}} 🙏 This is {{companyName}} about your enquiry ({{packageName}}). Shall we send you the details? Please reply here.',
   },
   {
     key: 'welcome_enquiry',
@@ -36,7 +36,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Thank you for your enquiry – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 {{companyName}} mein aapka swagat hai! Aapki enquiry ({{enquiryCode}}) {{packageName}} ke liye mil gayi hai. Main {{consultantName}}, aapka travel consultant, thodi der mein best options share karunga. Kripya travel date, kitne log aur departure city bata dijiye.',
+    body: 'Hello {{customerName}} 🙏 {{companyName}} mein aapka swagat hai! Aapki enquiry ({{enquiryCode}}) {{packageName}} ke liye mil gayi hai. Main {{consultantName}}, aapka travel consultant, thodi der mein best options share karunga. Kripya travel date, kitne log aur departure city bata dijiye.',
   },
   {
     key: 'welcome_enquiry_en',
@@ -44,7 +44,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Thank you for your enquiry – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 Thank you for contacting {{companyName}}. We have received your enquiry ({{enquiryCode}}) for {{packageName}}. I am {{consultantName}}, your travel consultant, and will share the best options shortly. Please share your travel dates, number of travellers and departure city.',
+    body: 'Hello {{customerName}} 🙏 Thank you for contacting {{companyName}}. We have received your enquiry ({{enquiryCode}}) for {{packageName}}. I am {{consultantName}}, your travel consultant, and will share the best options shortly. Please share your travel dates, number of travellers and departure city.',
   },
   {
     key: 'off_hours_reply',
@@ -52,7 +52,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'We have received your enquiry – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 {{companyName}} se sampark karne ke liye dhanyavaad. Aapki enquiry ({{enquiryCode}}) hamein mil gayi hai. Best package aur price ke liye kripya travel date, kitne log aur departure city bata dijiye. Baat karne ke liye toll-free {{companyPhone}} par call karein.',
+    body: 'Hello {{customerName}} 🙏 {{companyName}} se sampark karne ke liye dhanyavaad. Aapki enquiry ({{enquiryCode}}) hamein mil gayi hai. Best package aur price ke liye kripya travel date, kitne log aur departure city bata dijiye. Baat karne ke liye toll-free {{companyPhone}} par call karein.',
   },
   {
     key: 'off_hours_reply_en',
@@ -60,7 +60,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'We have received your enquiry – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 Thank you for contacting {{companyName}}. We have received your enquiry ({{enquiryCode}}). To share the best package and price, please tell us your travel date, number of travellers and departure city. To speak to us, call toll-free {{companyPhone}}.',
+    body: 'Hello {{customerName}} 🙏 Thank you for contacting {{companyName}}. We have received your enquiry ({{enquiryCode}}). To share the best package and price, please tell us your travel date, number of travellers and departure city. To speak to us, call toll-free {{companyPhone}}.',
   },
   {
     key: 'ask_phone',
@@ -68,7 +68,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Your contact number – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 Aapko best package aur price share karne ke liye kripya apna WhatsApp / mobile number bhej dijiye. Hamare consultant aapko turant call karenge.',
+    body: 'Hello {{customerName}} 🙏 Aapko best package aur price share karne ke liye kripya apna WhatsApp / mobile number bhej dijiye. Hamare consultant aapko turant call karenge.',
   },
   {
     key: 'ask_phone_en',
@@ -76,7 +76,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Your contact number – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 To share the best package and price, could you please send your WhatsApp / mobile number? Our consultant will call you right away.',
+    body: 'Hello {{customerName}} 🙏 To share the best package and price, could you please send your WhatsApp / mobile number? Our consultant will call you right away.',
   },
   {
     key: 'quote_drip_day1',
@@ -84,7 +84,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Your {{packageName}} quotation',
-    body: 'Namaste {{customerName}}, kal humne aapko {{packageName}} ka quotation ({{total}}) bheja tha: {{link}}\nKoi sawaal ho ya itinerary mein badlav chahiye to bataiye. – {{consultantName}}',
+    body: 'Hello {{customerName}}, kal humne aapko {{packageName}} ka quotation ({{total}}) bheja tha: {{link}}\nKoi sawaal ho ya itinerary mein badlav chahiye to bataiye. – {{consultantName}}',
   },
   {
     key: 'quote_drip_day3',
@@ -92,7 +92,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Shall we block your {{packageName}} dates?',
-    body: 'Namaste {{customerName}}, {{packageName}} ke liye hotel aur vehicle availability tezi se bhar rahi hai. Aap confirm karein to hum aapki dates block kar dete hain. Quotation: {{link}} – {{consultantName}}',
+    body: 'Hello {{customerName}}, {{packageName}} ke liye hotel aur vehicle availability tezi se bhar rahi hai. Aap confirm karein to hum aapki dates block kar dete hain. Quotation: {{link}} – {{consultantName}}',
   },
   {
     key: 'quote_drip_day7',
@@ -100,7 +100,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Still planning your trip?',
-    body: 'Namaste {{customerName}}, kya aap abhi bhi {{packageName}} plan kar rahe hain? Budget ya dates badal gayi hon to hum naya option bana sakte hain. Bas reply kijiye. – {{consultantName}}, {{companyName}}',
+    body: 'Hello {{customerName}}, kya aap abhi bhi {{packageName}} plan kar rahe hain? Budget ya dates badal gayi hon to hum naya option bana sakte hain. Bas reply kijiye. – {{consultantName}}, {{companyName}}',
   },
   {
     key: 'quote_viewed_followup',
@@ -108,7 +108,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Your {{packageName}} quotation',
-    body: 'Namaste {{customerName}}, umeed hai {{packageName}} ka quotation aapko pasand aaya. Kisi bhi change ya sawaal ke liye main yahin hoon. – {{consultantName}}',
+    body: 'Hello {{customerName}}, umeed hai {{packageName}} ka quotation aapko pasand aaya. Kisi bhi change ya sawaal ke liye main yahin hoon. – {{consultantName}}',
   },
   {
     key: 'quote_expiry_reminder',
@@ -116,7 +116,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Your quotation expires on {{validUntil}}',
-    body: 'Namaste {{customerName}}, aapka {{packageName}} quotation ({{total}}) {{validUntil}} ko expire ho raha hai. Isi rate par booking ke liye aaj hi confirm karein: {{link}} – {{consultantName}}',
+    body: 'Hello {{customerName}}, aapka {{packageName}} quotation ({{total}}) {{validUntil}} ko expire ho raha hai. Isi rate par booking ke liye aaj hi confirm karein: {{link}} – {{consultantName}}',
   },
   {
     key: 'cold_lead_revival',
@@ -124,7 +124,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Planning a trip soon?',
-    body: 'Namaste {{customerName}} 🙏 Aapne {{packageName}} ke baare mein poocha tha. Kya aap abhi bhi travel plan kar rahe hain? Naye season ke special offers ready hain – reply kijiye, hum details bhej denge. – {{companyName}}',
+    body: 'Hello {{customerName}} 🙏 Aapne {{packageName}} ke baare mein poocha tha. Kya aap abhi bhi travel plan kar rahe hain? Naye season ke special offers ready hain – reply kijiye, hum details bhej denge. – {{companyName}}',
   },
   {
     key: 'pretrip_t7',
@@ -132,7 +132,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: '{{tour}} starts in 7 days – documents & checklist',
-    body: 'Namaste {{customerName}} 🙏 Aapki {{tour}} ({{bookingCode}}) {{startDate}} se shuru ho rahi hai. Kripya sabhi travellers ke photo ID proof (Aadhaar / Passport) isi chat par bhej dijiye.\nPacking checklist: {{packingList}}',
+    body: 'Hello {{customerName}} 🙏 Aapki {{tour}} ({{bookingCode}}) {{startDate}} se shuru ho rahi hai. Kripya sabhi travellers ke photo ID proof (Aadhaar / Passport) isi chat par bhej dijiye.\nPacking checklist: {{packingList}}',
   },
   {
     key: 'pretrip_t3',
@@ -140,7 +140,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Your travel voucher – {{tour}} ({{bookingCode}})',
-    body: 'Namaste {{customerName}}, aapki {{tour}} ({{bookingCode}}) {{startDate}} se hai. Aapka travel voucher attached hai.\nHotels: {{hotelSummary}}\nPickup: {{pickupPoint}} {{pickupTime}}. 24/7 helpline: {{companyPhone}}',
+    body: 'Hello {{customerName}}, aapki {{tour}} ({{bookingCode}}) {{startDate}} se hai. Aapka travel voucher attached hai.\nHotels: {{hotelSummary}}\nPickup: {{pickupPoint}} {{pickupTime}}. 24/7 helpline: {{companyPhone}}',
   },
   {
     key: 'pretrip_t1',
@@ -148,7 +148,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Tomorrow: your driver details – {{bookingCode}}',
-    body: 'Namaste {{customerName}}, kal aapki yatra shuru hai! 🚗 Driver: {{driverName}} ({{driverPhone}}), Vehicle: {{vehicleNo}}. Pickup: {{pickupPoint}} at {{pickupTime}}. Shubh yatra! 🙏',
+    body: 'Hello {{customerName}}, kal aapki yatra shuru hai! 🚗 Driver: {{driverName}} ({{driverPhone}}), Vehicle: {{vehicleNo}}. Pickup: {{pickupPoint}} at {{pickupTime}}. Shubh yatra! 🙏',
   },
   {
     key: 'midtrip_checkin',
@@ -156,7 +156,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'How is your trip going?',
-    body: 'Namaste {{customerName}} 🙏 Sab smooth chal raha hai? Hotel, gaadi ya driver se jude kisi bhi problem ke liye yahin reply kijiye – hamari team turant help karegi.',
+    body: 'Hello {{customerName}} 🙏 Sab smooth chal raha hai? Hotel, gaadi ya driver se jude kisi bhi problem ke liye yahin reply kijiye – hamari team turant help karegi.',
   },
   {
     key: 'payment_reminder',
@@ -164,7 +164,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Payment reminder – {{bookingCode}}',
-    body: 'Namaste {{customerName}}, {{tour}} ({{bookingCode}}) ke liye balance payment {{dueDate}} tak due hai.\nTotal: {{totalAmount}} | Paid: {{paidAmount}} | Balance: {{balanceAmount}}\nBank / UPI details ke liye reply karein. – {{companyName}}',
+    body: 'Hello {{customerName}}, {{tour}} ({{bookingCode}}) ke liye balance payment {{dueDate}} tak due hai.\nTotal: {{totalAmount}} | Paid: {{paidAmount}} | Balance: {{balanceAmount}}\nBank / UPI details ke liye reply karein. – {{companyName}}',
   },
   {
     key: 'payment_receipt',
@@ -172,7 +172,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Payment received – receipt {{receiptNo}}',
-    body: 'Namaste {{customerName}}, {{amount}} ka payment ({{mode}}, ref {{reference}}) mil gaya hai, dhanyavaad! 🙏 Receipt {{receiptNo}} attached hai.\nBooking {{bookingCode}} – Paid: {{paidAmount}}, Balance: {{balanceAmount}}.',
+    body: 'Hello {{customerName}}, {{amount}} ka payment ({{mode}}, ref {{reference}}) mil gaya hai, dhanyavaad! 🙏 Receipt {{receiptNo}} attached hai.\nBooking {{bookingCode}} – Paid: {{paidAmount}}, Balance: {{balanceAmount}}.',
   },
   {
     key: 'refund_processed',
@@ -180,7 +180,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Refund processed – {{bookingCode}}',
-    body: 'Namaste {{customerName}}, booking {{bookingCode}} ka refund {{amount}} process ho gaya hai.\nMode: {{mode}} | Reference / UTR: {{reference}}\nBank mein credit hone mein 3–7 working days lag sakte hain. – {{companyName}}',
+    body: 'Hello {{customerName}}, booking {{bookingCode}} ka refund {{amount}} process ho gaya hai.\nMode: {{mode}} | Reference / UTR: {{reference}}\nBank mein credit hone mein 3–7 working days lag sakte hain. – {{companyName}}',
   },
   {
     key: 'supplier_request',
@@ -196,7 +196,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Thank you for the {{rating}}★ rating!',
-    body: 'Namaste {{customerName}}, {{rating}}★ rating ke liye bahut dhanyavaad! 🙏 Kya aap 1 minute nikaal kar Google par review de sakte hain? {{reviewLink}}',
+    body: 'Hello {{customerName}}, {{rating}}★ rating ke liye bahut dhanyavaad! 🙏 Kya aap 1 minute nikaal kar Google par review de sakte hain? {{reviewLink}}',
   },
   {
     key: 'review_low_apology',
@@ -204,7 +204,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'We are sorry – {{companyName}}',
-    body: 'Namaste {{customerName}}, aapke anubhav ke liye hum dil se maafi chahte hain. 🙏 Hamare manager aapse jald sampark karke poori baat samjhenge aur use theek karenge.',
+    body: 'Hello {{customerName}}, aapke anubhav ke liye hum dil se maafi chahte hain. 🙏 Hamare manager aapse jald sampark karke poori baat samjhenge aur use theek karenge.',
   },
   {
     key: 'referral_offer',
@@ -212,7 +212,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'A gift for your friends – {{companyName}}',
-    body: 'Namaste {{customerName}} 🙏 Aapke pyaar bhare review ke liye dhanyavaad! Apne doston aur parivaar ko {{companyName}} refer kijiye – code {{referralCode}}. {{referralOffer}}',
+    body: 'Hello {{customerName}} 🙏 Aapke pyaar bhare review ke liye dhanyavaad! Apne doston aur parivaar ko {{companyName}} refer kijiye – code {{referralCode}}. {{referralOffer}}',
   },
   {
     key: 'wish_birthday',
@@ -236,7 +236,7 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: '{{shrine}} yatra opens on {{openingDate}}',
-    body: 'Namaste {{customerName}} 🙏 {{shrine}} ke kapaat {{openingDate}} ko khul rahe hain. Early booking par best hotels, VIP darshan aur helicopter slots milte hain – details ke liye reply kijiye. – {{companyName}}',
+    body: 'Hello {{customerName}} 🙏 {{shrine}} ke kapaat {{openingDate}} ko khul rahe hain. Early booking par best hotels, VIP darshan aur helicopter slots milte hain – details ke liye reply kijiye. – {{companyName}}',
   },
   {
     key: 'weather_route_alert',
@@ -244,6 +244,6 @@ export const AUTOMATION_TEMPLATES: TemplateSeed[] = [
     channel: 'WHATSAPP',
     category: 'Automation',
     subject: 'Important travel update – {{bookingCode}}',
-    body: 'Namaste {{customerName}}, zaroori soochna ({{tour}}, {{bookingCode}}): {{alertMessage}}\nHamari team aapke saath sampark mein hai. 24/7 helpline: {{companyPhone}}',
+    body: 'Hello {{customerName}}, zaroori soochna ({{tour}}, {{bookingCode}}): {{alertMessage}}\nHamari team aapke saath sampark mein hai. 24/7 helpline: {{companyPhone}}',
   },
 ];

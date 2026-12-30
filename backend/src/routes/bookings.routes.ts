@@ -542,7 +542,7 @@ r.post(
     else if (b.quotationId) pdf = await quotationPdf(b.quotationId);
     else throw badRequest('This booking has no quotation / itinerary');
     const tpl = await prisma.messageTemplate.findUnique({ where: { key: req.body.document === 'voucher' ? 'booking_confirmation' : 'pre_departure' } });
-    const text = renderTemplate(req.body.message || tpl?.body || 'Namaste {{customerName}}, please find your {{document}} for {{tour}} ({{bookingCode}}).', {
+    const text = renderTemplate(req.body.message || tpl?.body || 'Hello {{customerName}}, please find your {{document}} for {{tour}} ({{bookingCode}}).', {
       customerName: full.customer.name.split(' ')[0],
       tour: b.title,
       bookingCode: b.code,

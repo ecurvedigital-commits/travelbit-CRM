@@ -94,6 +94,8 @@ export const SETTING_DEFAULTS = {
     wishes: { birthdayEnabled: false, anniversaryEnabled: false, yatraLaunchEnabled: false, yatraNoticeDays: 30, yatraOpenings: [] as { shrine: string; openingDate: string }[] },
     digest: { morningEnabled: true, morningTime: '09:00', eveningEnabled: true, eveningTime: '20:00', recipients: [] as string[], channels: ['EMAIL'] as ('EMAIL' | 'WHATSAPP')[] },
     leadReport: { enabled: true, time: '21:00', emails: [] as string[] },
+    /** Monthly full CRM report emailed on the 1st of each month for the completed previous month. */
+    monthlyReport: { enabled: true, time: '09:00', emails: ['info@travelbitholidays.co.in'] as string[] },
     /** Facebook Messenger: on by default so FB replies match WhatsApp/Instagram/Email; staff can pause in Automations settings. */
     messenger: { autoSend: true },
     autoReply: { enabled: true, useAi: true, maxPerConversationPerDay: 50, fallbackText: '' },

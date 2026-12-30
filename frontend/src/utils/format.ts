@@ -38,12 +38,31 @@ export function ago(v?: string | Date | null) {
 export const humanize = (s?: string | null) => (s ? s.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase()) : '—');
 export const telLink = (p?: string | null) => (p ? `tel:${p}` : undefined);
 export const waLink = (p?: string | null, text?: string) => (p ? `https://wa.me/${p.replace(/\D/g, '')}${text ? `?text=${encodeURIComponent(text)}` : ''}` : undefined);
-export const initials = (name?: string | null) =>
-  (name || '?')
+export const isPlaceholderName = (name?: string | null) => {
+  const n = (name || '').trim().toLowerCase();
+  return !n || ['whatsapp contact', 'instagram contact', 'facebook contact', 'website visitor', 'unknown'].includes(n);
+};
+
+/** Shows the phone number instead of generic labels like "WhatsApp contact" when no real name exists. */
+export function customerDisplayName(
+  customer?: { name?: string | null; phone?: string | null; whatsapp?: string | null; email?: string | null } | null,
+  fallback = 'Unknown',
+) {
+  if (!customer) return fallback;
+  if (!isPlaceholderName(customer.name)) return customer.name!.trim();
+  return customer.whatsapp || customer.phone || customer.email || customer.name?.trim() || fallback;
+}
+
+export const initials = (name?: string | null) => {
+  const clean = (name || '').trim();
+  if (!clean) return '?';
+  if (/^\+?\d[\d\s-]{5,}$/.test(clean)) return '#';
+  return clean
     .split(/\s+/)
     .slice(0, 2)
     .map((w) => w[0]?.toUpperCase())
     .join('');
+};
 
 /** Fills {{customerName}} for a quick reply; other placeholders stay visible for the consultant to edit. */
 /** Fills {{placeholders}} it has a value for; anything else is left for the user to fill in. */

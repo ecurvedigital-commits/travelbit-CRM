@@ -198,28 +198,42 @@ r.get(
     // the phone tab is the address book (everyone with a number), and a search looks through everyone
     if (tabKey !== 'phone' && !q) and.push(GENUINE);
 
-    const rows = await prisma.customer.findMany({
-      where: { AND: and },
-      select: {
-        id: true,
-        name: true,
-        phone: true,
-        whatsapp: true,
-        email: true,
-        conversations: {
-          where: { channel: { not: 'NOTE' } },
-          select: { channel: true, unreadCount: true, lastMessageAt: true, messages: { orderBy: { createdAt: 'desc' }, take: 1, select: { body: true, direction: true, channel: true, status: true, createdAt: true } } },
-        },
-        enquiries: {
-          where: { deletedAt: null, isStub: false },
-          orderBy: { createdAt: 'desc' },
-          take: 1,
-          select: { id: true, code: true, status: true, source: true, packageInterest: true, createdAt: true, assignedTo: { select: { name: true } } },
-        },
+    const select = {
+      id: true,
+      name: true,
+      phone: true,
+      whatsapp: true,
+      email: true,
+      conversations: {
+        where: { channel: { not: 'NOTE' as const } },
+        select: { channel: true, unreadCount: true, lastMessageAt: true, messages: { orderBy: { createdAt: 'desc' as const }, take: 1, select: { body: true, direction: true, channel: true, status: true, createdAt: true } } },
       },
-      orderBy: { createdAt: 'desc' },
-      take: 500,
-    });
+      enquiries: {
+        where: { deletedAt: null, isStub: false },
+        orderBy: { createdAt: 'desc' as const },
+        take: 1,
+        select: { id: true, code: true, status: true, source: true, packageInterest: true, createdAt: true, assignedTo: { select: { name: true } } },
+      },
+    };
+    // Always fetch unread chats separately too so an older unread message is never dropped by the 500-row cap.
+    const [unreadRows, recentRows] = await Promise.all([
+      req.query.unread === 'true'
+        ? Promise.resolve([])
+        : prisma.customer.findMany({
+            where: { AND: [...and, { conversations: { some: { unreadCount: { gt: 0 }, channel: { not: 'NOTE' } } } }] },
+            select,
+            orderBy: { updatedAt: 'desc' },
+            take: 200,
+          }),
+      prisma.customer.findMany({
+        where: { AND: and },
+        select,
+        orderBy: { createdAt: 'desc' },
+        take: 500,
+      }),
+    ]);
+    const seen = new Set<string>();
+    const rows = [...unreadRows, ...recentRows].filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));
 
     const items = rows
       .map(({ conversations, enquiries, ...c }) => {
@@ -237,7 +251,13 @@ r.get(
           lastActivityAt: times.length ? new Date(Math.max(...times)) : null,
         };
       })
-      .sort((a, b) => (b.lastActivityAt?.getTime() ?? 0) - (a.lastActivityAt?.getTime() ?? 0))
+      // Unread chats always pinned at top (newest first), then read chats (newest first) – like WhatsApp priority view.
+      .sort((a, b) => {
+        const aUnread = a.unread > 0 ? 1 : 0;
+        const bUnread = b.unread > 0 ? 1 : 0;
+        if (aUnread !== bUnread) return bUnread - aUnread;
+        return (b.lastActivityAt?.getTime() ?? 0) - (a.lastActivityAt?.getTime() ?? 0);
+      })
       .slice(0, 200);
     res.json({ tab: tabKey, items });
   }),

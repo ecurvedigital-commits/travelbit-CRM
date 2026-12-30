@@ -228,8 +228,8 @@ async function defaultMessage(name: string, interest: string | null | undefined,
   const { shortName } = await getSetting('company');
   const n = name.trim().split(/\s+/)[0];
   return language === 'english'
-    ? `Namaste ${n} 🙏 You had asked us to message you today${interest ? ` about ${interest}` : ''}. Shall we share the details and the best options for you? – ${shortName}`
-    : `Namaste ${n} ji 🙏 Aapne aaj message karne ke liye kaha tha${interest ? ` (${interest})` : ''}. Kya hum aapko details aur best options bhej dein? – ${shortName}`;
+    ? `Hello ${n} 🙏 You had asked us to message you today${interest ? ` about ${interest}` : ''}. Shall we share the details and the best options for you? – ${shortName}`
+    : `Hello ${n} ji 🙏 Aapne aaj message karne ke liye kaha tha${interest ? ` (${interest})` : ''}. Kya hum aapko details aur best options bhej dein? – ${shortName}`;
 }
 
 /** What the auto-reply says right after the customer asked for a later contact (used when AI is not available). */
