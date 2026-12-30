@@ -8,6 +8,7 @@ vi.mock('../../src/lib/settings', async (orig) => {
 
 import { __setGeminiTransport } from '../../src/services/automation/gemini';
 import { ackIn, detectLanguage, inScript, translateTemplate } from '../../src/services/automation/language';
+import { AUTOMATION_TEMPLATES } from '../../src/services/automation/templates';
 import { builtinLeadFilter } from '../../src/integrations/leadVerifier';
 
 const answer = (o: unknown) => __setGeminiTransport(async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(o) }] } }] }), text: async () => '' }) as never);
@@ -57,5 +58,19 @@ describe('customer language', () => {
     answer({ subject: 'चौकशी – {{companyName}}', body: 'नमस्कार {{customerName}}, तुमची चौकशी मिळाली' });
     expect((await translateTemplate(tpl, mr))?.body).toContain('तुमची चौकशी');
     expect(await translateTemplate(tpl, detectLanguage('mujhe chahiye'))).toBeNull();
+  });
+
+  it('every customer-facing template has an English (_en) variant with matching placeholders and no Namaste', () => {
+    const vars = (s: string) => (s.match(/\{\{\s*\w+\s*\}\}/g) ?? []).map((x) => x.replace(/\s/g, '')).sort().join('|');
+    const byKey = new Map(AUTOMATION_TEMPLATES.map((t) => [t.key, t]));
+    const customerBase = AUTOMATION_TEMPLATES.filter((t) => !t.key.endsWith('_en') && t.key !== 'supplier_request');
+    for (const t of customerBase) {
+      expect(t.body, `${t.key} should not start with Namaste`).not.toMatch(/^Namaste\b/i);
+      const en = byKey.get(`${t.key}_en`);
+      expect(en, `missing ${t.key}_en`).toBeDefined();
+      expect(en!.body, `${en!.key} should not start with Namaste`).not.toMatch(/^Namaste\b/i);
+      expect(vars(en!.body), `body placeholder mismatch for ${en!.key}`).toBe(vars(t.body));
+      expect(vars(en!.subject ?? ''), `subject placeholder mismatch for ${en!.key}`).toBe(vars(t.subject ?? ''));
+    }
   });
 });

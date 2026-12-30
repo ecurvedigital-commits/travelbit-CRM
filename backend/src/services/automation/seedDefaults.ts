@@ -281,8 +281,17 @@ export async function seedAutomationDefaults(client: PrismaClient = defaultClien
   }
   let templates = 0;
   for (const t of AUTOMATION_TEMPLATES) {
-    const exists = await client.messageTemplate.findUnique({ where: { key: t.key }, select: { id: true } });
-    if (exists) continue;
+    const exists = await client.messageTemplate.findUnique({ where: { key: t.key }, select: { id: true, body: true } });
+    if (exists) {
+      // Safe greeting migration: replace only a leading "Namaste" with "Hello" without touching other custom edits.
+      if (/^Namaste(\s+)/i.test(exists.body)) {
+        await client.messageTemplate.update({
+          where: { id: exists.id },
+          data: { body: exists.body.replace(/^Namaste(\s+)/i, 'Hello$1') },
+        });
+      }
+      continue;
+    }
     await client.messageTemplate.create({ data: { key: t.key, name: t.name, channel: t.channel, category: t.category, subject: t.subject, body: t.body } });
     templates++;
   }

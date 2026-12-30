@@ -117,8 +117,8 @@ const translated = new Map<string, { body: string; subject: string }>();
 const fixedParts = (s: string) => (s.match(/\{\{\s*\w+\s*\}\}|https?:\/\/[^\s)]+|\d+/g) ?? []).map((x) => x.replace(/\s/g, '')).sort().join('|');
 
 /** Template text (still with its {{placeholders}}) in the customer's language; null when it must stay as it is. */
-export async function translateTemplate(tpl: { body: string; subject: string }, lang: CustomerLanguage | null): Promise<{ body: string; subject: string } | null> {
-  if (!lang || lang.code === 'english' || lang.code === 'hinglish') return null; // these templates exist already
+export async function translateTemplate(tpl: { body: string; subject: string }, lang: CustomerLanguage | null, opts?: { allowEnglish?: boolean }): Promise<{ body: string; subject: string } | null> {
+  if (!lang || lang.code === 'hinglish' || (lang.code === 'english' && !opts?.allowEnglish)) return null;
   const key = JSON.stringify([lang.code, tpl.subject, tpl.body]);
   const known = translated.get(key);
   if (known) return known;
@@ -126,6 +126,7 @@ export async function translateTemplate(tpl: { body: string; subject: string }, 
     z.object({ body: z.string().min(1).max(6000), subject: z.string().max(300) }),
     [
       `Translate this customer message of TravelBit Holidays, an Indian tour operator, into ${lang.name}. Write it the way a warm, polite travel consultant would, not word for word.`,
+      'Use "Hello" or "Hi" for greetings (do NOT use "Namaste" or "Namaskar").',
       'Keep every {{placeholder}}, link, number (in 0-9 digits), emoji, line break and the company name exactly as they are. Add and leave out nothing.',
       'Return JSON {"subject":"","body":""}.',
       '',

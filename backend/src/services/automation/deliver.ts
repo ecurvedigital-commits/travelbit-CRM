@@ -98,7 +98,7 @@ export async function deliverToCustomer(input: DeliverInput): Promise<DeliverRes
   const usual = input.templateKey ? await pickTemplate(input.templateKey, input.language) : null;
   const tpl = usual && (lang?.code === 'english' || lang?.code === 'hinglish') ? await pickTemplate(input.templateKey!, lang.code) : usual;
   if (input.templateKey && !tpl && !input.text) return { status: 'SKIPPED', code: 'NO_TEMPLATE', reason: `Template "${input.templateKey}" is missing or inactive`, attempts: [] };
-  const own = tpl && !input.text && !input.dryRun ? await translateTemplate({ body: tpl.body, subject: tpl.subject ?? '' }, lang) : null;
+  const own = tpl && !input.text && !input.dryRun ? await translateTemplate({ body: tpl.body, subject: tpl.subject ?? '' }, lang, { allowEnglish: lang?.code === 'english' && !tpl.key.endsWith('_en') }) : null;
   const text = renderTemplate(input.text ?? own?.body ?? tpl!.body, input.vars).trim();
   // an approved WhatsApp template always delivers its own wording, so that is what the inbox must show
   const waTpl = tpl?.waTemplateName ? tpl : usual;
