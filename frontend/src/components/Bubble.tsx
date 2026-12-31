@@ -1,9 +1,10 @@
 import clsx from 'clsx';
-import { MessageCircle, Phone, Sparkles, StickyNote } from 'lucide-react';
+import { Ban, MessageCircle, Phone, Sparkles, StickyNote } from 'lucide-react';
 import { StatusPill } from './StatusChip';
 import { dateTime } from '../utils/format';
+import { markerLabel } from '../utils/messageText';
 import { EmailCard } from './EmailCard';
-import { attachmentKind, AttachmentPreview, type ChatAttachmentInfo } from './files/Attachment';
+import { attachmentKind, AttachmentPreview, isViewable, type ChatAttachmentInfo } from './files/Attachment';
 
 const LABEL: Record<string, string> = { WHATSAPP: 'WhatsApp', EMAIL: 'Email', MESSENGER: 'Messenger', INSTAGRAM: 'Instagram', CALL: 'Call log', SMS: 'SMS', NOTE: 'Internal note' };
 const ACCOUNT_LABEL: Record<string, string> = { whatsapp: 'no. 1', whatsapp2: 'no. 2', smtp: 'account 1', gmail: 'account 2' };
@@ -47,6 +48,17 @@ export function Bubble({ m, onDelete, onAiParse, aiBusy, contact, latestEmail }:
   }
   const out = m.direction === 'OUTBOUND';
   const isCall = m.channel === 'CALL';
+  const marker = m.channel === 'EMAIL' ? null : markerLabel(m.body);
+  // The file itself is shown below, so its "[image]" marker says nothing new.
+  const text = marker?.file && rawAtts.length ? null : marker ? (
+    <div>
+      <div className="italic opacity-80">{marker.label}</div>
+      {marker.file && <div className="text-[11px] opacity-60">Meta did not share this file with the CRM. Open it in the app on the phone.</div>}
+      {/^\[edit message\]$/.test(m.body) && <div className="text-[11px] opacity-60">Meta did not share the new text with the CRM.</div>}
+    </div>
+  ) : (
+    m.body && <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</div>
+  );
   const extras = (
     <>
       {rawAtts.map((a, i) => (
@@ -61,7 +73,7 @@ export function Bubble({ m, onDelete, onAiParse, aiBusy, contact, latestEmail }:
           </span>
         </div>
       )}
-      {onAiParse && m.direction === 'INBOUND' && rawAtts.some((a) => ['image', 'audio', 'pdf', 'other'].includes(attachmentKind(a))) && !m.meta?.aiParse && (
+      {onAiParse && m.direction === 'INBOUND' && rawAtts.some((a) => isViewable(a) && ['image', 'audio', 'pdf', 'other'].includes(attachmentKind(a))) && !m.meta?.aiParse && (
         <button type="button" disabled={aiBusy} onClick={() => onAiParse(m.id)} className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-saffron-50 px-2 py-0.5 text-[11px] font-semibold text-saffron-700 hover:bg-saffron-100 disabled:opacity-50">
           <Sparkles className="h-3 w-3" /> {aiBusy ? 'Reading…' : 'Read with AI'}
         </button>
@@ -104,10 +116,16 @@ export function Bubble({ m, onDelete, onAiParse, aiBusy, contact, latestEmail }:
           {LABEL[m.channel] ?? m.channel} {m.meta?.account && ACCOUNT_LABEL[m.meta.account] && `· ${ACCOUNT_LABEL[m.meta.account]}`} {m.templateName && `· ${m.templateName}`}
         </div>
         {m.subject && <div className="font-semibold">{m.subject}</div>}
-        {m.body && <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{m.body}</div>}
+        {m.meta?.deleted && (
+          <div className="mb-0.5 flex items-center gap-1 text-[11px] italic opacity-70">
+            <Ban className="h-3 w-3" /> {out ? 'Deleted from the chat' : 'Deleted by the customer'}
+          </div>
+        )}
+        {text}
         {extras}
         <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] opacity-70">
           {m.sentBy?.name && <span>{m.sentBy.name} ·</span>}
+          {m.meta?.editedAt && <span title={m.meta.bodyBefore ? `Before: ${m.meta.bodyBefore}` : undefined}>Edited ·</span>}
           {dateTime(m.createdAt)}
           {out && !isCall && <StatusPill status={m.status} />}
         </div>

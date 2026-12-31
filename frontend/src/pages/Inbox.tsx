@@ -19,6 +19,7 @@ import { EnquiryStatus } from '../components/StatusChip';
 import { Bubble, isUnsent } from '../components/Bubble';
 import { emailSubject } from '../components/EmailCard';
 import { ago, customerDisplayName, isPlaceholderName, renderVars, telLink, unfilledVars, waLink } from '../utils/format';
+import { messageText } from '../utils/messageText';
 import { SOURCES } from '../utils/labels';
 import { CHANNEL_TABS, chatLink, conversationChannelToTab, sourceToTab, tabByKey, type ChannelTab, type ReplyVia, type StatusKey } from '../utils/channels';
 
@@ -498,7 +499,7 @@ function ContactRow({ it, active, showSource, onOpen }: { it: any; active: boole
               <MessageChannelIcon channel={m.channel} />
               <span className="truncate">
                 {m.direction === 'OUTBOUND' ? 'You: ' : ''}
-                {m.body}
+                {messageText(m.body)}
               </span>
             </>
           ) : (

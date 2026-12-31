@@ -19,6 +19,7 @@ import { getConversation } from '../services/messaging.service';
 import { emitToStaff } from '../lib/socket';
 import { notify } from '../lib/audit';
 import { normaliseSubmission } from '../services/formMapping';
+import { applyChange, fillMedia, settleChanges, waContent, waMeta, type WaMessage } from '../services/waMessages';
 
 const r = Router();
 
@@ -48,36 +49,10 @@ async function run(eventRowId: string, processor: Processor) {
 }
 
 // ───────────── WhatsApp Cloud API ─────────────
-interface WaMessage {
-  id: string;
-  from: string;
-  type: string;
-  timestamp?: string;
-  text?: { body: string };
-  button?: { text: string };
-  interactive?: { button_reply?: { title: string }; list_reply?: { title: string } };
-  image?: { id?: string; mime_type?: string; caption?: string };
-  video?: { id?: string; mime_type?: string; caption?: string };
-  audio?: { id?: string; mime_type?: string };
-  document?: { id?: string; mime_type?: string; caption?: string; filename?: string };
-}
 interface WaStatus {
   id: string;
   status: 'sent' | 'delivered' | 'read' | 'failed';
   errors?: { title?: string; message?: string }[];
-}
-
-/** Text, media link and attachment list of a WhatsApp message (inbound, echo or history). */
-function waContent(m: WaMessage, line: string | null) {
-  const text =
-    m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? m.image?.caption ?? m.video?.caption ?? m.document?.caption ?? `[${m.type} message]`;
-  const waMedia = m.image ?? m.video ?? m.audio ?? m.document;
-  const waMediaId = waMedia?.id;
-  const waMediaUrl = waMediaId ? `/api/inbox/wa-media/${encodeURIComponent(waMediaId)}${line ? `?line=${encodeURIComponent(line)}` : ''}` : undefined;
-  const waAttachment = waMediaId
-    ? [{ type: m.type === 'document' ? 'file' : m.type, url: waMediaUrl, name: m.document?.filename, mimeType: waMedia?.mime_type }]
-    : undefined;
-  return { text, waMediaUrl, waAttachment };
 }
 
 const processWhatsAppMessage: Processor = async (p) => {
@@ -85,8 +60,17 @@ const processWhatsAppMessage: Processor = async (p) => {
   const line = (p.line as string | undefined) ?? null;
   const phone = normalizePhone(`+${m.from}`);
   if (!phone) throw new Error(`Unparseable WhatsApp number ${m.from}`);
-  const { text, waMediaUrl, waAttachment } = waContent(m, line);
-  const resWa = await handleInboundWhatsApp(phone, p.profileName as string | undefined, text);
+  const c = waContent(m, line);
+  if (m.type === 'edit' || m.type === 'revoke') {
+    // A correction of an earlier message: no new lead, unread count or automatic reply.
+    if (await applyChange(m, c, 'INBOUND', tsDate(m.timestamp))) {
+      const conv = await prisma.conversation.findFirst({ where: { messages: { some: { externalId: c.changeOf } } }, select: { id: true } });
+      emitToStaff('inbox:message', { conversationId: conv?.id });
+      return;
+    }
+    if (m.type === 'revoke') return; // it deleted something the CRM never had
+  }
+  const resWa = await handleInboundWhatsApp(phone, p.profileName as string | undefined, c.trigger);
   if (!resWa) return;
   const { customer, enquiryId } = resWa;
   const conv = await getConversation(customer.id, 'WHATSAPP', phone, line);
@@ -97,19 +81,19 @@ const processWhatsAppMessage: Processor = async (p) => {
       conversationId: conv.id,
       direction: 'INBOUND',
       channel: 'WHATSAPP',
-      body: text,
-      mediaUrl: waMediaUrl,
+      body: c.body,
+      mediaUrl: c.mediaUrl,
       status: 'RECEIVED',
       externalId: m.id,
-      meta: { type: m.type, enquiryId, ...(line ? { account: line } : {}), ...(waAttachment ? { attachments: waAttachment } : {}) } as never,
+      meta: { type: m.type, enquiryId, ...(line ? { account: line } : {}), ...waMeta(c) } as never,
     },
     update: {},
   });
   await prisma.conversation.update({ where: { id: conv.id }, data: { unreadCount: { increment: 1 }, lastMessageAt: new Date() } });
-  emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: text.slice(0, 80) });
-  if (!existingMsg) onInboundMessage({ customerId: customer.id, enquiryId, messageId: stored.id, channel: 'WHATSAPP', text });
+  emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: c.preview.slice(0, 80) });
+  if (!existingMsg) onInboundMessage({ customerId: customer.id, enquiryId, messageId: stored.id, channel: 'WHATSAPP', text: c.trigger });
   const enquiry = enquiryId ? await prisma.enquiry.findUnique({ where: { id: enquiryId }, select: { assignedToId: true, code: true } }) : null;
-  if (enquiry?.assignedToId) await notify(enquiry.assignedToId, { type: 'WHATSAPP', title: `WhatsApp from ${customer.name}`, body: text.slice(0, 140), link: `/inbox/${conv.id}` });
+  if (enquiry?.assignedToId) await notify(enquiry.assignedToId, { type: 'WHATSAPP', title: `WhatsApp from ${customer.name}`, body: c.preview.slice(0, 140), link: `/inbox/${conv.id}` });
 };
 
 const processWhatsAppStatus: Processor = async (p) => {
@@ -144,31 +128,34 @@ const tsDate = (ts?: string) => {
 
 /** A message the business sent from the WhatsApp Business app (or a linked device) on the phone. */
 const processWhatsAppEcho: Processor = async (p) => {
-  const m = p.message as WaMessage & { to?: string };
+  const m = p.message as WaMessage;
   const line = (p.line as string | undefined) ?? null;
   const phone = m.to ? normalizePhone(`+${m.to}`) : null;
   if (!phone) return; // recipient known only by username: nothing to attach it to
-  const { text, waMediaUrl, waAttachment } = waContent(m, line);
+  const c = waContent(m, line);
+  const createdAt = tsDate(m.timestamp);
+  const changed = await applyChange(m, c, 'OUTBOUND', createdAt);
+  if (!changed && m.type === 'revoke') return;
   const customer = await waContactCustomer(phone);
   const conv = await getConversation(customer.id, 'WHATSAPP', phone, line);
-  const createdAt = tsDate(m.timestamp);
+  if (changed) return void emitToStaff('inbox:message', { conversationId: conv.id });
   await prisma.message.upsert({
     where: { externalId: m.id },
     create: {
       conversationId: conv.id,
       direction: 'OUTBOUND',
       channel: 'WHATSAPP',
-      body: text,
-      mediaUrl: waMediaUrl,
+      body: c.body,
+      mediaUrl: c.mediaUrl,
       status: 'SENT',
       externalId: m.id,
       createdAt,
-      meta: { type: m.type, sentFrom: 'whatsapp_business_app', ...(line ? { account: line } : {}), ...(waAttachment ? { attachments: waAttachment } : {}) } as never,
+      meta: { type: m.type, sentFrom: 'whatsapp_business_app', ...(line ? { account: line } : {}), ...waMeta(c) } as never,
     },
     update: {},
   });
   if (createdAt > conv.lastMessageAt) await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: createdAt } });
-  emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: text.slice(0, 80) });
+  emitToStaff('inbox:message', { conversationId: conv.id, customerName: customer.name, preview: c.preview.slice(0, 80) });
 };
 
 interface WaHistoryThread {
@@ -190,22 +177,35 @@ const processWhatsAppHistory: Processor = async (p) => {
   const conv = await getConversation(customer.id, 'WHATSAPP', phone, line);
   const rows = t.messages.map((m) => {
     const inbound = m.from === waId;
-    const { text, waMediaUrl, waAttachment } = waContent(m, line);
+    const c = waContent(m, line);
     return {
       conversationId: conv.id,
       direction: inbound ? ('INBOUND' as const) : ('OUTBOUND' as const),
       channel: 'WHATSAPP' as const,
-      body: m.type === 'media_placeholder' ? '[media]' : text,
-      mediaUrl: waMediaUrl,
+      body: c.body,
+      mediaUrl: c.mediaUrl,
       status: inbound ? ('RECEIVED' as const) : (HISTORY_STATUS[String(m.history_context?.status ?? '').toUpperCase()] ?? 'SENT'),
       externalId: m.id,
       createdAt: tsDate(m.timestamp),
-      meta: { type: m.type, history: true, ...(line ? { account: line } : {}), ...(waAttachment ? { attachments: waAttachment } : {}) } as never,
+      meta: { type: m.type, history: true, ...(line ? { account: line } : {}), ...waMeta(c) } as never,
     };
   });
   await prisma.message.createMany({ data: rows, skipDuplicates: true });
   const latest = rows.reduce((d, r) => (r.createdAt > d ? r.createdAt : d), conv.lastMessageAt);
   if (latest > conv.lastMessageAt) await prisma.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: latest } });
+  await settleChanges(conv.id);
+};
+
+/** The photo, video or file of a shared old message: Meta sends it apart from the history, under the same message id. */
+const processWhatsAppHistoryMedia: Processor = async (p) => {
+  const m = p.message as WaMessage;
+  const line = (p.line as string | undefined) ?? null;
+  if (await fillMedia(m, line)) return;
+  const own = String(p.ownNumber ?? '').replace(/\D/g, '');
+  const partner = m.to && (!own || m.from === own) ? m.to : m.from !== own ? m.from : undefined;
+  // Ours, without saying to whom: the history part that tells may still be on its way, so this is retried.
+  if (!partner) throw new Error('The old message this file belongs to has not arrived yet');
+  await processWhatsAppHistory({ thread: { id: partner, messages: [m] }, line });
 };
 
 interface WaStateSync {
@@ -244,7 +244,7 @@ interface SocialEvent {
   sender: { id: string };
   recipient: { id: string };
   timestamp?: number;
-  message?: { mid: string; text?: string; is_echo?: boolean; attachments?: { type?: string; payload?: { url?: string } }[] };
+  message?: { mid: string; text?: string; is_echo?: boolean; is_deleted?: boolean; is_unsupported?: boolean; attachments?: { type?: string; payload?: { url?: string } }[] };
   postback?: { mid?: string; title?: string; payload?: string };
 }
 
@@ -252,6 +252,8 @@ function socialText(ev: SocialEvent) {
   const m = ev.message;
   if (m?.text) return m.text;
   if (m?.attachments?.length) return m.attachments.map((a) => `[${a.type ?? 'attachment'}]`).join(' ');
+  if (m?.is_deleted) return '[revoke message]';
+  if (m?.is_unsupported) return '[unsupported message]';
   if (ev.postback?.title) return ev.postback.title;
   return '[message]';
 }
@@ -349,10 +351,10 @@ type MetaEntry = {
       messages?: WaMessage[];
       statuses?: WaStatus[];
       contacts?: { profile?: { name?: string }; wa_id?: string }[];
-      metadata?: { phone_number_id?: string };
+      metadata?: { phone_number_id?: string; display_phone_number?: string };
       leadgen_id?: string;
       form_id?: string;
-      message_echoes?: (WaMessage & { to?: string })[];
+      message_echoes?: WaMessage[];
       history?: { metadata?: { chunk_order?: number }; threads?: WaHistoryThread[] }[];
       state_sync?: WaStateSync[];
       event?: string;
@@ -387,7 +389,13 @@ const receive = (fallbackProvider: string) =>
           if (ev) await run(ev.id, processWhatsAppAccountUpdate);
           continue;
         }
-        for (const m of v.message_echoes ?? []) {
+        if (change.field === 'history') {
+          for (const m of [...(v.messages ?? []), ...(v.message_echoes ?? [])]) {
+            const ev = await record('whatsapp', `media:${m.id}`, 'history_media', { message: m, line, ownNumber: v.metadata?.display_phone_number }, true);
+            if (ev) await run(ev.id, processWhatsAppHistoryMedia);
+          }
+        }
+        for (const m of change.field === 'history' ? [] : (v.message_echoes ?? [])) {
           const ev = await record('whatsapp', `echo:${m.id}`, 'echo', { message: m, line }, true);
           if (ev) await run(ev.id, processWhatsAppEcho);
         }
@@ -402,7 +410,7 @@ const receive = (fallbackProvider: string) =>
           const ev = await record('whatsapp', `contacts:${sha256(JSON.stringify(v.state_sync))}`, 'contacts', { items: v.state_sync }, true);
           if (ev) await run(ev.id, processWhatsAppContacts);
         }
-        for (const m of v.messages ?? []) {
+        for (const m of change.field === 'history' ? [] : (v.messages ?? [])) {
           const profileName = v.contacts?.find((c) => c.wa_id === m.from)?.profile?.name;
           const ev = await record('whatsapp', `msg:${m.id}`, 'message', { message: m, profileName, line }, true);
           if (ev) await run(ev.id, processWhatsAppMessage);
@@ -437,6 +445,7 @@ const PROCESSORS: Record<string, (type: string | null) => Processor | null> = {
       status: processWhatsAppStatus,
       echo: processWhatsAppEcho,
       history: processWhatsAppHistory,
+      history_media: processWhatsAppHistoryMedia,
       contacts: processWhatsAppContacts,
       account: processWhatsAppAccountUpdate,
     })[t ?? ''] ?? null,

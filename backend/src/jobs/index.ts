@@ -15,6 +15,7 @@ import { pollEmailInboxes } from '../integrations/emailSync';
 import { reviewHiddenChats } from '../integrations/hiddenChatReview';
 import { pollMetaInboxes } from '../integrations/metaSync';
 import { cleanPreviewCache } from '../services/files/store';
+import { keepWhatsAppMedia, repairWhatsAppMessages } from '../services/waMessages';
 import { processScheduledActions, scanQuotationExpiry, scanUntouchedEscalations, scheduleDailyScans } from '../services/automation';
 
 const timers: NodeJS.Timeout[] = [];
@@ -95,6 +96,8 @@ export function startJobs() {
   every('pollEmailInboxes', 15_000, pollEmailInboxes);
   every('pollMetaInboxes', 30_000, pollMetaInboxes);
   every('reviewHiddenChats', 60_000, async () => void (await reviewHiddenChats()));
+  every('repairWhatsAppMessages', 6 * 3_600_000, async () => void (await repairWhatsAppMessages()));
+  every('keepWhatsAppMedia', 60_000, async () => void (await keepWhatsAppMedia()));
   every('cleanPreviewCache', 6 * 3_600_000, () => cleanPreviewCache());
   // Built-in automations: persistent queue + scanners (all idempotent, multi-instance safe).
   every('processScheduledActions', 30_000, async () => void (await processScheduledActions(25)));
