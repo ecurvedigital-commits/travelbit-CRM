@@ -452,7 +452,7 @@ describe('webhooks', () => {
       .post('/api/documents')
       .set(auth(T.SUPER_ADMIN))
       .field('kind', 'OTHER')
-      .attach('file', Buffer.alloc(10 * 1024 * 1024 + 1), { filename: 'big.pdf', contentType: 'application/pdf' });
+      .attach('file', Buffer.alloc(50 * 1024 * 1024 + 1), { filename: 'big.pdf', contentType: 'application/pdf' });
     expect(res.status).toBe(413);
   });
 

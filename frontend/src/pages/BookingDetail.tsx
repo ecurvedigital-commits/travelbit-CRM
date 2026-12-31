@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Ban, CalendarClock, FileText, Megaphone, Pencil, Plus, Receipt, Send, Star, Ticket, Trash2, Users } from 'lucide-react';
-import { api, openFile } from '../services/api';
+import { api } from '../services/api';
+import { useFileViewer } from '../components/files/FileViewer';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, opsUsers } from '../hooks/useLookups';
 import { Card, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, Select, Stars, Tabs, Textarea, useToast } from '../components/ui';
@@ -28,6 +29,7 @@ export default function BookingDetail() {
   const { id } = useParams();
   const { can } = useAuth();
   const toast = useToast();
+  const viewer = useFileViewer();
   const qc = useQueryClient();
   const { data: lookups } = useLookups();
   const [tab, setTab] = useState<Tab>('services');
@@ -133,7 +135,7 @@ export default function BookingDetail() {
               <Ticket className="h-4 w-4" /> Issue vouchers
             </button>
           )}
-          <button className="btn-outline btn-sm" onClick={() => openFile(`/bookings/${id}/voucher.pdf`).catch(toast.error)}>
+          <button className="btn-outline btn-sm" onClick={() => viewer.open({ name: `Voucher ${b.code}.pdf`, apiPath: `/bookings/${id}/voucher.pdf` })}>
             <FileText className="h-4 w-4" /> Voucher PDF
           </button>
           {manage && (
@@ -510,6 +512,7 @@ function ServiceForm({ b, s, onClose }: { b: any; s: any; onClose: () => void })
 function Payments({ b }: { b: any }) {
   const { can } = useAuth();
   const toast = useToast();
+  const viewer = useFileViewer();
   const qc = useQueryClient();
   const [pay, setPay] = useState(false);
   const inv = () => qc.invalidateQueries({ queryKey: ['booking', b.id] });
@@ -557,7 +560,7 @@ function Payments({ b }: { b: any }) {
                     <td className="whitespace-nowrap">
                       {!p.isVoid && (
                         <>
-                          <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/accounts/payments/${p.id}/receipt.pdf`).catch(toast.error)} aria-label="Receipt">
+                          <button className="btn-ghost btn-sm !px-2" onClick={() => viewer.open({ name: `Receipt ${p.receiptNo ?? ''}.pdf`, apiPath: `/accounts/payments/${p.id}/receipt.pdf` })} aria-label="Receipt">
                             <Receipt className="h-4 w-4" />
                           </button>
                           {can('payment.manage') && (
@@ -619,7 +622,7 @@ function Payments({ b }: { b: any }) {
                 <b>{i.number}</b> · {inr2(i.total)} · {date(i.issuedAt)}
               </span>
               {!i.isCancelled && (
-                <button className="btn-ghost btn-sm" onClick={() => openFile(`/accounts/invoices/${i.id}/pdf`).catch(toast.error)}>
+                <button className="btn-ghost btn-sm" onClick={() => viewer.open({ name: `Invoice ${i.number}.pdf`, apiPath: `/accounts/invoices/${i.id}/pdf` })}>
                   <FileText className="h-4 w-4" /> PDF
                 </button>
               )}
@@ -958,6 +961,7 @@ function VouchersModal({
   onClose: () => void;
 }) {
   const toast = useToast();
+  const viewer = useFileViewer();
   const qc = useQueryClient();
   const activeServices = (b.services ?? []).filter((s: any) => s.status !== 'CANCELLED');
   const pendingServices = activeServices.filter((s: any) => s.status !== 'CONFIRMED');
@@ -1041,7 +1045,7 @@ function VouchersModal({
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-ink-line pt-3 dark:border-navy-600">
-          <button type="button" className="btn-outline btn-sm" onClick={() => openFile(`/bookings/${b.id}/voucher.pdf`).catch(toast.error)}>
+          <button type="button" className="btn-outline btn-sm" onClick={() => viewer.open({ name: `Voucher ${b.code}.pdf`, apiPath: `/bookings/${b.id}/voucher.pdf` })}>
             <FileText className="h-4 w-4" /> Voucher PDF
           </button>
           <button type="button" className="btn-wa btn-sm" onClick={onSend}>

@@ -112,7 +112,7 @@ export function EmailCard({ m, contact, startOpen, extras, footer }: { m: any; c
           {!!files.length && (
             <div className="mt-4 flex flex-wrap gap-2 border-t border-[#eceff1] pt-3">
               {files.map((f, i) => (
-                <span key={i} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#dadce0] px-3 py-1 text-xs">
+                <span key={i} title="Only the name of this file was saved. Open the email in your mailbox to see it." className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#dadce0] px-3 py-1 text-xs">
                   <Paperclip className="h-3 w-3 shrink-0" /> <span className="truncate">{f}</span>
                 </span>
               ))}

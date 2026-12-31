@@ -54,6 +54,14 @@ git pull
 docker compose up -d --build     # migrations run automatically on api start
 ```
 
+### File previews
+
+The API image includes LibreOffice and ffmpeg for the file viewer. Word and PowerPoint files are converted one at a time; each takes some seconds and a few hundred MB of RAM. Converted previews are kept in `storage/preview-cache` and removed after a week without use, so that folder needs no backup.
+
+To scan uploads for viruses, run a ClamAV daemon next to the API and set `CLAMAV_HOST`. While it is set but not reachable, uploads are refused.
+
+A proxy in front of nginx must allow request bodies of at least 60 MB.
+
 ### Backups
 
 ```bash
@@ -74,6 +82,7 @@ For Hostinger (Business plan) single-app hosting, see [HOSTINGER.md](HOSTINGER.m
   - Build: `npm ci && npx prisma generate && npm run build`.
   - Start: `npx prisma migrate deploy && node dist/index.js`.
   - Needs a persistent disk for `UPLOAD_DIR`, or mount object storage at that path.
+  - Optional: install LibreOffice (Writer, Impress) and ffmpeg for exact Office previews and AVI/WMA playback.
   - Run **one** instance: background jobs (SLA alerts, follow-up reminders, quote expiry, payment reminders) run in-process. To run more instances, set `JOBS_ENABLED=false` on all but one.
 - **Frontend.** `npm ci && npm run build` produces static files in `frontend/dist`. Serve them from any static host with an SPA fallback to `index.html`, and proxy `/api` and `/socket.io` to the API on the same origin (see `frontend/nginx.conf`). The refresh cookie is same-site, so serving the API on a different domain is not supported without changes.
 

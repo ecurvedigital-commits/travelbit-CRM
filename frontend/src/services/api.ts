@@ -82,27 +82,60 @@ export const api = {
   del: <T>(url: string) => request<T>('DELETE', url),
 };
 
-/** Opens an authenticated file (PDF/CSV/XLSX) in a new tab or downloads it. */
-export async function openFile(url: string, download = false) {
-  const go = async (retry: boolean): Promise<void> => {
+/** Fetches a file the API makes on request (PDF, CSV, XLSX), with its name. */
+export async function fetchFile(url: string): Promise<{ blob: Blob; name: string }> {
+  const go = async (retry: boolean): Promise<{ blob: Blob; name: string }> => {
     const res = await fetch(`/api${url}`, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {}, credentials: 'include' });
     if (res.status === 401 && retry && (await refreshSession())) return go(false);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new ApiError(res.status, err?.error?.message || 'Download failed');
     }
-    const blob = await res.blob();
-    const href = URL.createObjectURL(blob);
-    const name = /filename="?([^";]+)"?/.exec(res.headers.get('content-disposition') || '')?.[1] || 'download';
-    if (download || !blob.type.includes('pdf')) {
-      const a = document.createElement('a');
-      a.href = href;
-      a.download = decodeURIComponent(name);
-      a.click();
-    } else window.open(href, '_blank', 'noopener');
-    setTimeout(() => URL.revokeObjectURL(href), 60_000);
+    const name = /filename="?([^";]+)"?/.exec(res.headers.get('content-disposition') || '')?.[1] || '';
+    return { blob: await res.blob(), name: decodeURIComponent(name) };
   };
   return go(true);
+}
+
+/** Downloads an export (CSV / XLSX). PDFs open in the file viewer: useFileViewer().open({ name, apiPath }). */
+export async function downloadFile(url: string) {
+  const { blob, name } = await fetchFile(url);
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = name || 'download';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+
+/** POSTs a form and reports how much has been sent (fetch cannot do that). */
+export async function uploadWithProgress<T>(url: string, body: FormData, onProgress: (fraction: number) => void, signal: AbortSignal): Promise<T> {
+  const send = () =>
+    new Promise<XMLHttpRequest>((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', `/api${url}`);
+      x.withCredentials = true;
+      if (accessToken) x.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+      x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      x.onload = () => resolve(x);
+      x.onerror = () => reject(new ApiError(0, 'Upload failed. Check your internet connection and try again.'));
+      x.onabort = () => reject(new ApiError(0, 'Upload cancelled'));
+      signal.addEventListener('abort', () => x.abort(), { once: true });
+      x.send(body);
+    });
+  let x = await send();
+  if (x.status === 401) {
+    if (await refreshSession()) x = await send();
+    else onLogout?.();
+  }
+  let answer: { error?: { message?: string } } | null = null;
+  try {
+    answer = JSON.parse(x.responseText);
+  } catch {
+    /* a proxy answers in HTML */
+  }
+  if (x.status >= 200 && x.status < 300) return answer as T;
+  throw new ApiError(x.status, answer?.error?.message ?? (x.status === 413 ? 'This file is too large for the server' : `Upload failed (${x.status})`));
 }
 
 export const qs = (params: Record<string, unknown>) => {

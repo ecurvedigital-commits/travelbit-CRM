@@ -1,8 +1,12 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CalendarClock, FileUp, Lock, Trash2, Download } from 'lucide-react';
-import { api, openFile } from '../services/api';
+import { CalendarClock, Check, Download, Eye, Lock, Pencil, Trash2, X } from 'lucide-react';
+import { api, downloadFile } from '../services/api';
+import { FileThumb } from './files/Attachment';
+import { FileUploadManager } from './files/FileUploadManager';
+import { useFileViewer } from './files/FileViewer';
+import { formatSize } from './files/types';
 import { useAuth } from '../contexts/AuthContext';
 import { Empty, Field, Input, Modal, Select, Textarea, useToast } from './ui';
 import { EMPTY_DRAFT, FollowUpMessageFields, draftIncomplete, followUpForm } from './FollowUpMessage';
@@ -23,18 +27,26 @@ const ACT_DOT: Record<string, string> = {
   PAYMENT: 'bg-emerald-600',
   BOOKING_CREATED: 'bg-emerald-700',
   ASSIGNED: 'bg-amber-500',
+  DOCUMENT: 'bg-teal-500',
   FOLLOW_UP: 'bg-orange-400',
   FOLLOW_UP_DONE: 'bg-orange-600',
 };
 
 export function Timeline({ activities }: { activities: any[] }) {
+  const viewer = useFileViewer();
   if (!activities?.length) return <Empty title="No activity yet" />;
   return (
     <ol className="relative ml-2 border-l border-ink-line pl-5 dark:border-navy-600">
       {activities.map((a) => (
         <li key={a.id} className="relative pb-4 last:pb-0">
           <span className={clsx('absolute -left-[26px] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-white dark:ring-navy-800', ACT_DOT[a.type] ?? 'bg-slate-300')} />
-          <div className="text-sm text-ink dark:text-slate-200">{a.title}</div>
+          {a.meta?.documentId ? (
+            <button type="button" className="max-w-full break-words text-left text-sm text-ink underline decoration-ink-faint underline-offset-2 hover:decoration-forest" onClick={() => viewer.open({ name: a.meta.name, fileRef: `doc:${a.meta.documentId}` })}>
+              {a.title}
+            </button>
+          ) : (
+            <div className="text-sm text-ink dark:text-slate-200">{a.title}</div>
+          )}
           <div className="text-[11px] text-ink-faint">
             {dateTime(a.createdAt)} · {a.user?.name ?? 'System'}
           </div>
@@ -44,71 +56,117 @@ export function Timeline({ activities }: { activities: any[] }) {
   );
 }
 
+const DOC_KINDS: [string, string][] = [['OTHER', 'Other'], ['ID_PROOF', 'ID proof (encrypted)'], ['TICKET', 'Ticket'], ['VOUCHER', 'Voucher']];
+
 export function DocumentsPanel({ docs, link, invalidate }: { docs: any[]; link: { enquiryId?: string; bookingId?: string; customerId?: string }; invalidate: unknown[] }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const { can } = useAuth();
-  const file = useRef<HTMLInputElement>(null);
+  const viewer = useFileViewer();
+  const { can, user } = useAuth();
   const [kind, setKind] = useState('OTHER');
-  const up = useMutation({
-    mutationFn: (f: File) => {
-      const fd = new FormData();
-      fd.append('file', f);
-      fd.append('kind', kind);
-      for (const [k, v] of Object.entries(link)) if (v) fd.append(k, v);
-      return api.post('/documents', fd);
-    },
-    onSuccess: () => {
-      toast.success('Document uploaded');
-      qc.invalidateQueries({ queryKey: invalidate });
-    },
-    onError: toast.error,
-  });
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const refresh = () => qc.invalidateQueries({ queryKey: invalidate });
   const del = useMutation({
     mutationFn: (id: string) => api.del(`/documents/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: invalidate }),
+    onSuccess: () => {
+      toast.success('Document deleted');
+      refresh();
+    },
     onError: toast.error,
   });
-  const canSensitive = can('document.read_sensitive', 'booking.operations', 'settings.manage');
+  const edit = useMutation({
+    mutationFn: ({ id, ...b }: { id: string; name?: string; kind?: string }) => api.patch(`/documents/${id}`, b),
+    onSuccess: (_r, v) => {
+      qc.removeQueries({ queryKey: ['file-open', `doc:${v.id}`] });
+      setRenaming(null);
+      refresh();
+    },
+    onError: toast.error,
+  });
+  // The API enforces all of this; here it only hides buttons that would be refused.
+  const mayOpen = (d: any) => !d.encrypted || can('document.read_sensitive', 'booking.operations', 'settings.manage');
+  const mayChange = (d: any) => d.uploadedById === user?.id || can('settings.manage');
+  const openable = (docs ?? []).filter(mayOpen);
+  const open = (d: any) => viewer.open(openable.map((x) => ({ name: x.name, fileRef: `doc:${x.id}` })), openable.indexOf(d));
+  const icon = 'btn-ghost btn-sm !px-2';
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <select className="input w-auto" value={kind} onChange={(e) => setKind(e.target.value)}>
-          <option value="OTHER">Other</option>
-          <option value="ID_PROOF">ID proof (encrypted)</option>
-          <option value="TICKET">Ticket</option>
-          <option value="VOUCHER">Voucher</option>
+      <label className="mb-2 flex items-center gap-2 text-xs font-semibold text-ink-muted">
+        Upload as
+        <select className="input !w-auto !py-1.5" value={kind} onChange={(e) => setKind(e.target.value)}>
+          {DOC_KINDS.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
         </select>
-        <input ref={file} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" className="hidden" onChange={(e) => e.target.files?.[0] && up.mutate(e.target.files[0])} />
-        <button className="btn-outline btn-sm" disabled={up.isPending} onClick={() => file.current?.click()}>
-          <FileUp className="h-4 w-4" /> {up.isPending ? 'Uploading…' : 'Upload'}
-        </button>
-        <span className="text-xs text-ink-faint">PDF / JPG / PNG, max 10 MB. ID proofs are encrypted at rest.</span>
-      </div>
+      </label>
+      <FileUploadManager
+        url="/documents"
+        fields={{ kind, ...link }}
+        hint="ID proofs are encrypted."
+        onUploaded={(names) => {
+          toast.success(names.length === 1 ? `${names[0]} uploaded` : `${names.length} documents uploaded`);
+          refresh();
+        }}
+      />
       {!docs?.length ? (
         <Empty title="No documents" />
       ) : (
         <ul className="divide-y divide-ink-line dark:divide-navy-600">
           {docs.map((d) => (
-            <li key={d.id} className="flex items-center justify-between gap-2 py-2 text-sm">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 truncate font-medium">
-                  {d.encrypted && <Lock className="h-3.5 w-3.5 text-saffron-700" />} {d.name}
-                </div>
-                <div className="text-[11px] text-ink-faint">
-                  {d.kind.replace('_', ' ')} · {(d.sizeBytes / 1024).toFixed(0)} KB · {ago(d.createdAt)}
-                </div>
-              </div>
-              <div className="flex gap-1">
-                {(!d.encrypted || canSensitive) && (
-                  <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/documents/${d.id}/download`, true).catch(toast.error)} aria-label="Download">
-                    <Download className="h-4 w-4" />
+            <li key={d.id} className="flex items-center gap-3 py-2 text-sm">
+              <FileThumb fileRef={`doc:${d.id}`} name={d.name} mime={d.mimeType} disabled={!mayOpen(d)} />
+              {renaming?.id === d.id ? (
+                <form
+                  className="flex min-w-0 flex-1 items-center gap-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (renaming!.name.trim()) edit.mutate({ id: d.id, name: renaming!.name.trim() });
+                  }}
+                >
+                  <input className="input !py-1.5" autoFocus maxLength={200} aria-label="File name" value={renaming!.name} onChange={(e) => setRenaming({ id: d.id, name: e.target.value })} onKeyDown={(e) => e.key === 'Escape' && setRenaming(null)} />
+                  <button className={icon} disabled={edit.isPending} aria-label="Save name">
+                    <Check className="h-4 w-4" />
                   </button>
-                )}
-                <button className="btn-ghost btn-sm !px-2 text-danger" onClick={() => confirm('Delete this document?') && del.mutate(d.id)} aria-label="Delete">
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
+                  <button type="button" className={icon} onClick={() => setRenaming(null)} aria-label="Cancel">
+                    <X className="h-4 w-4" />
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <div className="min-w-0 flex-1">
+                    <button type="button" disabled={!mayOpen(d)} onClick={() => open(d)} title={d.name} className="flex max-w-full items-center gap-1.5 text-left font-medium text-ink enabled:hover:underline">
+                      {d.encrypted && <Lock className="h-3.5 w-3.5 shrink-0 text-saffron-700" />} <span className="truncate">{d.name}</span>
+                    </button>
+                    <div className="text-[11px] text-ink-faint">
+                      {d.kind.replace('_', ' ')} · {formatSize(d.sizeBytes)} · {ago(d.createdAt)}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0">
+                    {mayOpen(d) && (
+                      <>
+                        <button className={icon} onClick={() => open(d)} aria-label={`Preview ${d.name}`}>
+                          <Eye className="h-4 w-4" />
+                        </button>
+                        <button className={`${icon} hidden sm:inline-flex`} onClick={() => downloadFile(`/documents/${d.id}/download`).catch(toast.error)} aria-label={`Download ${d.name}`}>
+                          <Download className="h-4 w-4" />
+                        </button>
+                      </>
+                    )}
+                    {mayChange(d) && (
+                      <>
+                        <button className={icon} onClick={() => setRenaming({ id: d.id, name: d.name })} aria-label={`Rename ${d.name}`}>
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button className={`${icon} text-danger`} disabled={del.isPending} onClick={() => confirm(`Delete "${d.name}"? This cannot be undone.`) && del.mutate(d.id)} aria-label={`Delete ${d.name}`}>
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
             </li>
           ))}
         </ul>

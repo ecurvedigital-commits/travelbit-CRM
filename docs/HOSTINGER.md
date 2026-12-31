@@ -59,6 +59,9 @@ JOBS_ENABLED=true
   without it, integration credentials, ID numbers and ID-proof files cannot be read.
 - Do not set `PORT`; Hostinger provides it.
 - `UPLOAD_DIR` must be **outside** the app folder, or a redeploy can delete uploaded documents.
+- File previews work without extra programs. LibreOffice and ffmpeg cannot be installed on this
+  plan, so Word and PowerPoint files show a simplified preview, and AVI and WMA files can
+  only be downloaded.
 
 ## 4. Domain and SSL
 

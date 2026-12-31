@@ -11,8 +11,7 @@ import { customerScope } from '../services/scope';
 import { officialEmailAccount } from '../integrations/email';
 import { markFirstResponse, sendEmailToCustomer, sendSocialToCustomer, sendWhatsAppToCustomer, logCallOrNote, type ChatAttachment } from '../services/messaging.service';
 import { fetchWhatsAppMedia } from '../integrations/whatsapp';
-import { env } from '../config/env';
-import { storeChatFile } from '../services/chatFiles';
+import { chatMediaPublicUrl, storeChatFile } from '../services/chatFiles';
 import { normalizePhone } from '../lib/phone';
 import { nextEnquiryCode } from '../lib/codes';
 import { getCredentials } from '../integrations/registry';
@@ -378,8 +377,7 @@ r.post(
     let attachment: ChatAttachment | undefined;
     if (file) {
       const saved = await storeChatFile(file);
-      const base = (env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
-      attachment = { buffer: file.buffer, filename: saved.name, mimeType: saved.mimeType, localUrl: saved.url, publicUrl: `${base}${saved.url}` };
+      attachment = { buffer: file.buffer, filename: saved.name, mimeType: saved.mimeType, localUrl: saved.url, publicUrl: chatMediaPublicUrl(saved.url) };
     }
 
     if (channel === 'CALL' || channel === 'NOTE') {
@@ -408,8 +406,12 @@ r.get(
   '/wa-media/:mediaId',
   ah(async (req, res) => {
     const line = typeof req.query.line === 'string' ? req.query.line : undefined;
+    // Media ids are not secret: the file must belong to a chat this user may see.
+    const mine = await prisma.message.findFirst({ where: { mediaUrl: { startsWith: `/api/inbox/wa-media/${encodeURIComponent(req.params.mediaId)}` }, conversation: { customer: customerScope(req) } }, select: { id: true } });
+    if (!mine) throw notFound('Attachment');
     const { buffer, mimeType } = await fetchWhatsAppMedia(req.params.mediaId, line);
     res.setHeader('Content-Type', mimeType);
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.send(buffer);
   }),

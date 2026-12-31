@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './contexts/AuthContext';
 import { SocketProvider } from './hooks/useSocket';
 import { ToastProvider } from './components/ui';
+import { FileViewerProvider } from './components/files/FileViewer';
 import App from './App';
 import { handleSignupReturn } from './utils/embeddedSignup';
 import './theme/index.css';
@@ -34,7 +35,9 @@ if (!handleSignupReturn()) {
           <AuthProvider>
             <ToastProvider>
               <SocketProvider>
-                <App />
+                <FileViewerProvider>
+                  <App />
+                </FileViewerProvider>
               </SocketProvider>
             </ToastProvider>
           </AuthProvider>

@@ -19,6 +19,14 @@ const schema = z.object({
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(30),
   ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'ENCRYPTION_KEY must be 64 hex chars (32 bytes)'),
   UPLOAD_DIR: z.string().default('./storage'),
+  /** Largest document upload. A proxy in front must allow it too (nginx client_max_body_size). */
+  MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(500).default(50),
+  /** Optional programs for previews; found on the PATH when not set. */
+  SOFFICE_PATH: z.string().optional(),
+  FFMPEG_PATH: z.string().optional(),
+  /** ClamAV daemon that checks every upload. Not set = no virus scan. */
+  CLAMAV_HOST: z.string().optional(),
+  CLAMAV_PORT: z.coerce.number().default(3310),
   /** Built frontend to serve from the API (single-app hosting). Default: ../frontend/dist when it exists. */
   STATIC_DIR: z.string().optional(),
   JOBS_ENABLED: z

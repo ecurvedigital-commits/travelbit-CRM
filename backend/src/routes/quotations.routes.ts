@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { ah, badRequest, forbidden, notFound } from '../lib/http';
 import { requirePermission, can } from '../middleware/auth';
+import { assertUploadable, cleanName, HEAD_BYTES, utf8Name } from '../services/files/types';
+import { assertClean } from '../services/files/scan';
 import { validate } from '../middleware/validate';
 import { enquiryScope, assertEnquiryAccess } from '../services/scope';
 import { calculateQuotation, needsDiscountApproval } from '../services/pricing';
@@ -32,7 +34,14 @@ function quotationSent(q: { id: string; enquiryId: string }, customerId: string 
 const r = Router();
 r.use(requirePermission('quotation.read'));
 
-const quoteUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+const quoteUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    file.originalname = cleanName(utf8Name(file.originalname));
+    cb(null, true);
+  },
+});
 
 type UploadedQuoteMeta = { docId: string; filename: string; mimeType: string; sizeBytes: number; storagePath: string };
 
@@ -343,6 +352,8 @@ r.post(
       })
       .parse(req.body);
     const enquiry = await assertEnquiryAccess(req, body.enquiryId);
+    const type = assertUploadable(req.file.originalname, req.file.buffer.subarray(0, HEAD_BYTES));
+    await assertClean(req.file.buffer, req.file.originalname);
     const parsed = parseQuotationFile(req.file);
     const title = body.title || parsed.title;
     const total = body.totalAmount ?? parsed.totalAmount;
@@ -362,7 +373,7 @@ r.post(
           enquiryId: enquiry.id,
           kind: 'OTHER',
           name: req.file!.originalname.slice(0, 200),
-          mimeType: req.file!.mimetype || 'application/octet-stream',
+          mimeType: type.mime,
           sizeBytes: req.file!.size,
           storagePath,
           encrypted: false,

@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { ArrowLeft, Clock, ExternalLink, Mail, MessageCircle, Paperclip, Phone, Plus, RefreshCw, Reply, Send, Settings, Sparkles, StickyNote, Upload, UserRound, X } from 'lucide-react';
 import { api, qs } from '../services/api';
+import { useFileViewer } from '../components/files/FileViewer';
 import { useAuth } from '../contexts/AuthContext';
 import { Avatar, Empty, ErrorBox, Field, Input, Loading, Modal, Notice, Textarea, useToast } from '../components/ui';
 import { FacebookIcon, GmailIcon, InstagramIcon, PhoneLeadsIcon, WhatsAppIcon } from '../components/ChannelIcons';
@@ -554,6 +555,7 @@ function linesFor(via: ReplyVia, status: InboxStatus | undefined, c: ThreadCusto
 
 function Thread({ customerId, tab, status, preferredAccount }: { customerId: string; tab: ChannelTab; status?: InboxStatus; preferredAccount?: string }) {
   const toast = useToast();
+  const viewer = useFileViewer();
   const qc = useQueryClient();
   const end = useRef<HTMLDivElement>(null);
   const { data, isLoading, error } = useQuery<any>({ queryKey: ['inbox', 'thread', 'customer', customerId], queryFn: () => api.get(`/inbox/customers/${customerId}/thread`), refetchInterval: 5_000 });
@@ -841,7 +843,9 @@ function Thread({ customerId, tab, status, preferredAccount }: { customerId: str
         {file && (
           <div className="flex items-center gap-2 rounded-xl border border-forest/20 bg-mint-soft px-3 py-1.5 text-xs text-forest">
             <Paperclip className="h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 truncate font-medium">{file.name}</span>
+            <button type="button" className="min-w-0 flex-1 truncate text-left font-medium hover:underline" title="Preview" onClick={() => viewer.open({ name: file.name, local: file })}>
+              {file.name}
+            </button>
             <span className="shrink-0 text-[11px] text-ink-muted">{(file.size / 1024).toFixed(0)} KB</span>
             <button
               type="button"

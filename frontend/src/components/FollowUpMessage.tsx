@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Paperclip, X } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useFileViewer } from './files/FileViewer';
 import { Field, Modal, Textarea, useToast } from './ui';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -36,14 +37,15 @@ export function followUpForm(fields: Record<string, string | undefined | null>, 
   return fd;
 }
 
-export function FollowUpFiles({ files }: { files?: unknown }) {
+export function FollowUpFiles({ id, files }: { id: string; files?: unknown }) {
+  const viewer = useFileViewer();
   if (!Array.isArray(files) || !files.length) return null;
   return (
     <div className="mt-1.5 flex flex-wrap gap-1.5">
-      {(files as FollowUpFile[]).map((f) => (
-        <a key={f.url} href={f.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 rounded-full border border-ink-line px-2 py-0.5 text-xs text-ink-body hover:bg-mint-soft">
+      {(files as FollowUpFile[]).map((f, i, all) => (
+        <button key={f.url} type="button" onClick={() => viewer.open(all.map((x, n) => ({ name: x.name, fileRef: `followup:${id}:${n}` })), i)} className="inline-flex max-w-full items-center gap-1 rounded-full border border-ink-line px-2 py-0.5 text-xs text-ink-body hover:bg-mint-soft">
           <Paperclip className="h-3 w-3 shrink-0" /> <span className="truncate">{f.name}</span>
-        </a>
+        </button>
       ))}
     </div>
   );
@@ -52,11 +54,19 @@ export function FollowUpFiles({ files }: { files?: unknown }) {
 export function FollowUpMessageFields({ type, value, onChange }: { type: string; value: FollowUpDraft; onChange: (d: FollowUpDraft) => void }) {
   const { can } = useAuth();
   const input = useRef<HTMLInputElement>(null);
+  const viewer = useFileViewer();
   const sendable = canAutoSend(type) && can('inbox.use');
   const count = value.files.length + value.kept.length;
-  const chip = (key: string, name: string, remove: () => void) => (
+  const chip = (key: string, name: string, remove: () => void, local?: File) => (
     <span key={key} className="inline-flex max-w-full items-center gap-1 rounded-full border border-ink-line px-2 py-0.5 text-xs">
-      <Paperclip className="h-3 w-3 shrink-0" /> <span className="truncate">{name}</span>
+      <Paperclip className="h-3 w-3 shrink-0" />
+      {local ? (
+        <button type="button" className="truncate hover:underline" onClick={() => viewer.open({ name, local })}>
+          {name}
+        </button>
+      ) : (
+        <span className="truncate">{name}</span>
+      )}
       <button type="button" onClick={remove} aria-label={`Remove ${name}`} className="rounded p-0.5 hover:bg-mint-soft">
         <X className="h-3 w-3" />
       </button>
@@ -86,7 +96,7 @@ export function FollowUpMessageFields({ type, value, onChange }: { type: string;
             <Paperclip className="h-3.5 w-3.5" /> Attach files
           </button>
           {value.kept.map((f) => chip(f.url, f.name, () => onChange({ ...value, kept: value.kept.filter((x) => x.url !== f.url) })))}
-          {value.files.map((f, i) => chip(`${i}-${f.name}`, f.name, () => onChange({ ...value, files: value.files.filter((_, n) => n !== i) })))}
+          {value.files.map((f, i) => chip(`${i}-${f.name}`, f.name, () => onChange({ ...value, files: value.files.filter((_, n) => n !== i) }), f))}
         </div>
         <input
           ref={input}

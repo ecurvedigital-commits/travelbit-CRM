@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Plus, Receipt } from 'lucide-react';
-import { api, openFile, qs } from '../services/api';
+import { api, downloadFile, qs } from '../services/api';
+import { useFileViewer } from '../components/files/FileViewer';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, Empty, ErrorBox, Field, Input, Kpi, Loading, Modal, PageHeader, Pagination, Select, Tabs, useToast } from '../components/ui';
 import { PaymentStatus, StatusPill } from '../components/StatusChip';
@@ -129,6 +130,7 @@ function RecordPaymentModal({ open, onClose }: { open: boolean; onClose: () => v
 
 function Collections() {
   const toast = useToast();
+  const viewer = useFileViewer();
   const [from, setFrom] = useState(isoDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
   const [to, setTo] = useState(isoDate(new Date()));
   const [mode, setMode] = useState('');
@@ -149,7 +151,7 @@ function Collections() {
             </option>
           ))}
         </select>
-        <button className="btn-outline btn-sm ml-auto" onClick={() => openFile(`/accounts/payments${qs({ from, to, mode, format: 'xlsx' })}`, true).catch(toast.error)}>
+        <button className="btn-outline btn-sm ml-auto" onClick={() => downloadFile(`/accounts/payments${qs({ from, to, mode, format: 'xlsx' })}`).catch(toast.error)}>
           <Download className="h-4 w-4" /> Excel
         </button>
       </div>
@@ -198,7 +200,7 @@ function Collections() {
                       <td className="text-xs">{p.reference ?? '—'}</td>
                       <td className="text-right font-semibold">{inr2(p.amount)}</td>
                       <td>
-                        <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/accounts/payments/${p.id}/receipt.pdf`).catch(toast.error)} aria-label="Receipt">
+                        <button className="btn-ghost btn-sm !px-2" onClick={() => viewer.open({ name: `Receipt ${p.receiptNo ?? ''}.pdf`, apiPath: `/accounts/payments/${p.id}/receipt.pdf` })} aria-label="Receipt">
                           <Receipt className="h-4 w-4" />
                         </button>
                       </td>

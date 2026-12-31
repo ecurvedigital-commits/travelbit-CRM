@@ -4,6 +4,7 @@ import { getApp, resetDatabase } from './helpers';
 
 const sent: { host: string; envelope: { from: string; to: string }; raw: string }[] = [];
 let fail = false;
+let incoming: Buffer | null = null;
 const mime = (id: string, from: string, subject: string) =>
   Buffer.from(
     `Message-ID: ${id}\r\nFrom: Guest <${from}>\r\nTo: info@travelbitholidays.co.in\r\nSubject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<meta http-equiv="refresh" content="0;url=https://evil.example"><script>alert(1)</script><p>Need a <b>Kedarnath</b> package for 4 people</p>\r\n`,
@@ -30,7 +31,7 @@ vi.mock('imapflow', () => ({
     async getMailboxLock() {
       return { release() {} };
     }
-    mailbox = { exists: 1, uidValidity: 1n, uidNext: 8 };
+    mailbox = { exists: 1, uidValidity: 1n, uidNext: incoming ? 9 : 8 };
     async search(q: { header?: Record<string, string> }) {
       return q.header?.['message-id'] === '<old@example.com>' ? [3] : [];
     }
@@ -38,7 +39,7 @@ vi.mock('imapflow', () => ({
       return { source: mime('<old@example.com>', 'old@example.com', 'Old mail') };
     }
     async *fetch() {
-      yield { uid: 7, source: mime('<new@example.com>', 'new@example.com', 'Kedarnath package enquiry') };
+      yield { uid: incoming ? 8 : 7, source: incoming ?? mime('<new@example.com>', 'new@example.com', 'Kedarnath package enquiry') };
     }
     async append(path: string, raw: Buffer) {
       appended.push({ path, raw: raw.toString() });
@@ -129,6 +130,30 @@ describe('official email', () => {
     const app = await getApp();
     const request = (await import('supertest')).default;
     expect((await request(app).get(`/api/inbox/messages/${old.id}/html`)).status).toBe(401);
+  });
+
+  it('files of a received mail are stored and open in the CRM; programs stay a name', async () => {
+    const { syncImapEmails } = await import('../../src/integrations/emailSync');
+    const { resolveFile, materialise } = await import('../../src/services/files/resolve');
+    const pdf = Buffer.from('%PDF-1.4 ticket');
+    const part = (name: string, type: string, data: Buffer) => `--b\r\nContent-Type: ${type}; name="${name}"\r\nContent-Disposition: attachment; filename="${name}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${data.toString('base64')}\r\n`;
+    incoming = Buffer.from(
+      `Message-ID: <files@example.com>\r\nFrom: Guest <files@example.com>\r\nTo: info@travelbitholidays.co.in\r\nSubject: Kedarnath tickets\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nKedarnath package for 4 people, tickets attached\r\n${part('ticket.pdf', 'application/pdf', pdf)}${part('setup.exe', 'application/octet-stream', Buffer.from('MZ'))}--b--\r\n`,
+    );
+    await prisma.customer.create({ data: { name: 'Files', email: 'files@example.com' } });
+    try {
+      await syncImapEmails('gmail');
+    } finally {
+      incoming = null;
+    }
+    const m = await prisma.message.findUniqueOrThrow({ where: { externalId: '<files@example.com>' } });
+    const files = (m.meta as { attachments: unknown[] }).attachments;
+    expect(files[0]).toMatchObject({ type: 'file', name: 'ticket.pdf', mimeType: 'application/pdf' });
+    expect(files[1]).toBe('setup.exe');
+    const admin = await prisma.user.findFirstOrThrow({ include: { role: true } });
+    const { loadAuthUser } = await import('../../src/middleware/auth');
+    const file = await resolveFile({ user: await loadAuthUser(admin.id) } as never, `msg:${m.id}:0`);
+    expect((await materialise(file)).size).toBe(pdf.length);
   });
 
   it('supplier, digest and report mail also goes from info@', async () => {

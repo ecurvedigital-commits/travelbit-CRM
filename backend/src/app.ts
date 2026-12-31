@@ -33,6 +33,7 @@ import dashboardRoutes from './routes/dashboard.routes';
 import reportRoutes from './routes/reports.routes';
 import settingsRoutes from './routes/settings.routes';
 import miscRoutes from './routes/misc.routes';
+import filesRoutes, { fileContentRouter } from './routes/files.routes';
 import legalRoutes from './routes/legal.routes';
 import automationRoutes from './routes/automations.routes';
 import assistantRoutes from './routes/assistant.routes';
@@ -49,10 +50,13 @@ export function createApp() {
         directives: {
           defaultSrc: ["'self'"],
           // connect.facebook.net + facebook.com frames: Meta's Embedded Signup popup (Settings → WhatsApp)
-          scriptSrc: ["'self'", "'unsafe-inline'", 'https://connect.facebook.net'], // swagger-ui inline bootstrap
+          // unsafe-inline: swagger-ui bootstrap; wasm-unsafe-eval: PDF.js image decoders (WebAssembly only, no eval)
+          scriptSrc: ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", 'https://connect.facebook.net'],
           styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
-          imgSrc: ["'self'", 'data:', 'https:'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          mediaSrc: ["'self'", 'blob:'],
+          workerSrc: ["'self'", 'blob:'],
           frameSrc: ["'self'", 'https://*.facebook.com', 'https://facebook.com'],
           connectSrc: ["'self'", 'https://*.facebook.com', 'https://connect.facebook.net', 'https://graph.facebook.com'],
         },
@@ -62,7 +66,7 @@ export function createApp() {
       crossOriginResourcePolicy: { policy: 'same-site' },
     }),
   );
-  if (env.NODE_ENV !== 'test') app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/api/health' || !!req.url?.includes('state=wa_') } }));
+  if (env.NODE_ENV !== 'test') app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/api/health' || !!req.url?.includes('state=wa_') || !!req.url?.startsWith('/api/files/c/') } }));
 
   // Keep the raw body for webhook signature verification.
   const rawSaver = (req: express.Request, _res: express.Response, buf: Buffer) => {
@@ -101,6 +105,9 @@ export function createApp() {
   app.get('/api/openapi.json', (_req, res) => res.json(openapi));
   app.use('/api/auth', authRoutes);
 
+  // File content for <img>, <video> and PDF.js: the signed link stands in for the access token.
+  app.use('/api/files/c', fileContentRouter);
+
   app.use('/api', authenticate);
   app.use('/api/portal', portalRouter);
   app.use('/api/dashboard', dashboardRoutes);
@@ -119,6 +126,7 @@ export function createApp() {
   app.use('/api/reviews', reviewRoutes);
   app.use('/api/reports', reportRoutes);
   app.use('/api/settings', settingsRoutes);
+  app.use('/api/files', requirePermission('dashboard.read'), filesRoutes);
   app.use('/api', requirePermission('dashboard.read', 'agent.portal'), miscRoutes);
 
   app.use('/api', notFoundHandler);

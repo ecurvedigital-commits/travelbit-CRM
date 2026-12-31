@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { Prisma } from '@prisma/client';
 import { MulterError } from 'multer';
 import { HttpError } from '../lib/http';
+import { env } from '../config/env';
 import { logger } from '../lib/logger';
 
 export function notFoundHandler(req: Request, res: Response) {
@@ -16,8 +17,8 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
     return next(err);
   }
   if (err instanceof MulterError) {
-    if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: { message: 'File is too large (maximum 10 MB)' } });
-    return res.status(400).json({ error: { message: err.code === 'LIMIT_FILE_COUNT' ? 'Too many files (maximum 5)' : err.message } });
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: { message: req.path.startsWith('/api/documents') ? `File is too large (maximum ${env.MAX_UPLOAD_MB} MB)` : 'File is too large' } });
+    return res.status(400).json({ error: { message: err.code === 'LIMIT_FILE_COUNT' ? 'Too many files at once' : err.message } });
   }
   if (err instanceof ZodError) {
     return res.status(422).json({ error: { message: 'Validation failed', details: err.flatten() } });

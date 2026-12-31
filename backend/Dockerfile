@@ -16,7 +16,11 @@ WORKDIR /app
 ENV NODE_ENV=production
 # Business day boundaries ("today's follow-ups", dashboard, date filters) are computed in local time.
 ENV TZ=Asia/Kolkata
-RUN apt-get update && apt-get install -y --no-install-recommends openssl tini && rm -rf /var/lib/apt/lists/*
+# LibreOffice (Word/PowerPoint previews), fonts (Hindi, Bengali, Office look-alikes) and ffmpeg (AVI, WMA...) serve
+# the file viewer. They add about 1 GB; without them previews use the simpler built-in ones.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl tini \
+    libreoffice-writer-nogui libreoffice-impress-nogui fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation fonts-noto-core \
+    ffmpeg && rm -rf /var/lib/apt/lists/*
 # full node_modules: prisma CLI (migrate deploy) and tsx (seed scripts) are needed at runtime
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

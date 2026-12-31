@@ -2,17 +2,18 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, Plus } from 'lucide-react';
-import { api, openFile } from '../services/api';
+import { api } from '../services/api';
+import { useFileViewer } from '../components/files/FileViewer';
 import { useAuth } from '../contexts/AuthContext';
 import { CreateBookingModal } from '../components/CreateBookingModal';
-import { Card, Empty, ErrorBox, Loading, PageHeader, useToast } from '../components/ui';
+import { Card, Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
 import { BookingStatus } from '../components/StatusChip';
 import { isoDate, telLink } from '../utils/format';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export default function Manifest() {
   const { can } = useAuth();
-  const toast = useToast();
+  const viewer = useFileViewer();
   const [day, setDay] = useState(isoDate(new Date()));
   const [addOpen, setAddOpen] = useState(false);
   const { data, isLoading, error } = useQuery<any>({ queryKey: ['manifest', day], queryFn: () => api.get(`/bookings/manifest?date=${day}`) });
@@ -31,7 +32,7 @@ export default function Manifest() {
                 <Plus className="h-4 w-4" /> Add departure
               </button>
             )}
-            <button className="btn-outline btn-sm" onClick={() => openFile(`/bookings/manifest?date=${day}&format=pdf`).catch(toast.error)}>
+            <button className="btn-outline btn-sm" onClick={() => viewer.open({ name: `Manifest ${day}.pdf`, apiPath: `/bookings/manifest?date=${day}&format=pdf` })}>
               <FileText className="h-4 w-4" /> PDF
             </button>
           </div>

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
-import { api, openFile, qs } from '../services/api';
+import { api, downloadFile, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { Card, Empty, ErrorBox, Loading, PageHeader, Pagination, useToast } from '../components/ui';
 import { ago, inr } from '../utils/format';
@@ -26,7 +26,7 @@ export default function Customers() {
         subtitle="One profile per mobile number, with travellers, trips and lifetime value."
         actions={
           can('enquiry.export') && (
-            <button className="btn-outline btn-sm" onClick={() => openFile(`/customers${qs({ q, tag, optIn: optIn ? 'true' : '', format: 'xlsx' })}`, true).catch(toast.error)}>
+            <button className="btn-outline btn-sm" onClick={() => downloadFile(`/customers${qs({ q, tag, optIn: optIn ? 'true' : '', format: 'xlsx' })}`).catch(toast.error)}>
               <Download className="h-4 w-4" /> Excel
             </button>
           )

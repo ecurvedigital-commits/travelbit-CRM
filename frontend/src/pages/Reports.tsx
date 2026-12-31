@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, FileSpreadsheet, FileText } from 'lucide-react';
-import { api, openFile, qs } from '../services/api';
+import { api, downloadFile, qs } from '../services/api';
 import { Card, Empty, ErrorBox, Loading, PageHeader, useToast } from '../components/ui';
 import { inr, isoDate } from '../utils/format';
 import { useChartTheme } from '../utils/chart';
@@ -32,7 +32,7 @@ export default function Reports() {
   const query = qs({ from, to });
   const { data, isLoading, error } = useQuery<any>({ queryKey: ['report', key, query], queryFn: () => api.get(`/reports/${key}${query}`) });
   const meta = REPORTS.find((r) => r.key === key)!;
-  const dl = (format: string) => openFile(`/reports/${key}${qs({ from, to, format })}`, true).catch(toast.error);
+  const dl = (format: string) => downloadFile(`/reports/${key}${qs({ from, to, format })}`).catch(toast.error);
   const groups = [...new Set(REPORTS.map((r) => r.group))];
 
   return (

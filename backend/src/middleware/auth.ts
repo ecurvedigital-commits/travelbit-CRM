@@ -36,6 +36,20 @@ export function signAccessToken(user: { id: string; role: RoleKey }) {
   });
 }
 
+/** The user with today's role and permissions, or null when the account is disabled. */
+export async function loadAuthUser(id: string): Promise<AuthUser | null> {
+  const user = await prisma.user.findFirst({ where: { id, isActive: true, deletedAt: null }, include: { role: true } });
+  if (!user) return null;
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role.key,
+    permissions: permissionsFor(user.role.key),
+    partnerAgentId: user.partnerAgentId,
+  };
+}
+
 /** Verifies the Bearer access token and re-checks the user is still active. */
 export async function authenticate(req: Request, _res: Response, next: NextFunction) {
   try {
@@ -48,19 +62,9 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     } catch {
       throw unauthorized('Session expired');
     }
-    const user = await prisma.user.findFirst({
-      where: { id: payload.sub, isActive: true, deletedAt: null },
-      include: { role: true },
-    });
+    const user = await loadAuthUser(payload.sub);
     if (!user) throw unauthorized('Account disabled');
-    req.user = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role.key,
-      permissions: permissionsFor(user.role.key),
-      partnerAgentId: user.partnerAgentId,
-    };
+    req.user = user;
     next();
   } catch (e) {
     next(e);

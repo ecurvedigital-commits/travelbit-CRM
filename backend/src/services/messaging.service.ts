@@ -13,6 +13,8 @@ import { sendSocialAttachment, sendSocialText } from '../integrations/meta';
 import { getSetting } from '../lib/settings';
 import { brandedEmailHtml, type EmailCta, type EmailHighlight } from '../lib/emailHtml';
 import { emitToStaff } from '../lib/socket';
+import { logger } from '../lib/logger';
+import { storeChatFile } from './chatFiles';
 
 const EMAIL_LOGO_CID = 'travelbit-logo';
 const EMAIL_LOGO_PATH = path.resolve(__dirname, '../../assets/travelbit-logo.png');
@@ -97,6 +99,17 @@ export interface ChatAttachment {
   publicUrl: string;
 }
 
+/** Keeps a copy of a file the CRM made and sent (quotation, voucher, receipt), so the chat shows what the customer got. */
+async function keepSent(name: string, content: Buffer) {
+  try {
+    const f = await storeChatFile({ originalname: name, mimetype: '', buffer: content });
+    return { type: socialMediaKind(f.mimeType), url: f.url, name: f.name, mimeType: f.mimeType, size: f.size };
+  } catch (e) {
+    logger.warn({ err: e }, 'copy of a sent file not stored');
+    return name; // the message was sent: never fail it because of the copy
+  }
+}
+
 function socialMediaKind(mimeType: string): 'image' | 'video' | 'audio' | 'file' {
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('video/')) return 'video';
@@ -122,7 +135,7 @@ export async function sendWhatsAppToCustomer(
   const fileMeta = att
     ? { attachments: [{ type: socialMediaKind(att.mimeType), url: att.localUrl, name: att.filename, mimeType: att.mimeType }] }
     : opts.pdf
-      ? { attachment: opts.pdf.filename }
+      ? { attachment: opts.pdf.filename, attachments: [await keepSent(opts.pdf.filename, opts.pdf.buffer)] }
       : undefined;
   const meta = fileMeta || opts.meta ? { ...(opts.meta ?? {}), ...(fileMeta ?? {}) } : undefined;
   return logOutbound(customer.id, 'WHATSAPP', body, result, { userId: opts.userId, templateName: opts.templateName, externalTo: to, mediaUrl: att?.localUrl, meta });
@@ -215,7 +228,7 @@ export async function sendEmailToCustomer(
   const fileMeta = opts.chatAttachment
     ? { attachments: [{ type: socialMediaKind(opts.chatAttachment.mimeType), url: opts.chatAttachment.localUrl, name: opts.chatAttachment.filename, mimeType: opts.chatAttachment.mimeType }] }
     : opts.attachments
-      ? { attachments: opts.attachments.map((a) => a.filename) }
+      ? { attachments: await Promise.all(opts.attachments.map((a) => keepSent(a.filename, a.content))) }
       : undefined;
   const meta = fileMeta || opts.meta ? { ...(opts.meta ?? {}), ...(fileMeta ?? {}) } : undefined;
   return logOutbound(customer.id, 'EMAIL', body, result, {

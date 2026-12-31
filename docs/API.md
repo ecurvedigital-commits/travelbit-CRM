@@ -193,4 +193,20 @@ Chats are private to their owner. The assistant reads and prepares changes throu
 
 ## Misc – `/api`
 
-`GET /notifications` · `POST /notifications/read` · `GET /search?q=` · `POST /documents` (multipart; ID proofs are encrypted at rest) · `GET /documents/:id/download` · `DELETE /documents/:id`
+`GET /notifications` · `POST /notifications/read` · `GET /search?q=` · `POST /documents` (multipart; ID proofs are encrypted at rest) · `GET /documents/:id/download` · `PATCH /documents/:id` (name, kind) · `DELETE /documents/:id`
+
+## Files – `/api/files`
+
+One viewer API for every file in the CRM. A file is named by a reference: `doc:<id>` (document), `msg:<messageId>:<n>` (chat or email attachment), `followup:<id>:<n>` or `quote:<id>`. Access follows the record the file belongs to.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /limits | Largest upload |
+| POST | /open `{ref}` | Type, size and signed links for one file; logs `FILE_PREVIEW` |
+| POST | /links `{refs}` | Thumbnail and player links for up to 100 files |
+| POST | /convert `{ref}` | Word/PowerPoint → PDF, audio/video → MP4. `202` = still working, ask again |
+| POST | /archive `{ref}` | Contents of a ZIP, RAR, 7z, TAR or GZ |
+| POST | /archive/entry `{ref, path}` | Link to download one file of an archive |
+| GET | /c/:token | The content. The link is signed, works for one hour, and only while its user still has access. Supports ranges |
+
+`GET /api/public/chat-media/:file` needs the `e` and `s` signature that the CRM adds when it hands a file to Meta.

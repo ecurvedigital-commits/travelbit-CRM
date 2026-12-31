@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Copy, FileText, Mail, MessageCircle, Plus, Send, Trash2, X, CalendarCheck, ArrowUp, ArrowDown, Sparkles } from 'lucide-react';
-import { api, openFile } from '../services/api';
+import { api } from '../services/api';
+import { useFileViewer } from '../components/files/FileViewer';
+import { quoteFile } from '../components/files/quoteFile';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, opsUsers } from '../hooks/useLookups';
 import { Card, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Select, Textarea, useToast } from '../components/ui';
@@ -127,6 +129,7 @@ export default function QuotationBuilder() {
 function Builder({ q, initial, priceNote }: { q: any | null; initial: Draft; priceNote?: string }) {
   const { can } = useAuth();
   const toast = useToast();
+  const viewer = useFileViewer();
   const nav = useNavigate();
   const qc = useQueryClient();
   const [d, setD] = useState<Draft>(initial);
@@ -228,7 +231,7 @@ function Builder({ q, initial, priceNote }: { q: any | null; initial: Draft; pri
         actions={
           <>
             {q && (
-              <button className="btn-outline btn-sm" onClick={() => openFile(`/quotations/${q.id}/file`).catch(toast.error)}>
+              <button className="btn-outline btn-sm" onClick={() => viewer.open(quoteFile(q))}>
                 <FileText className="h-4 w-4" /> {q.itinerary?.uploadedFile ? 'Download file' : 'PDF'}
               </button>
             )}

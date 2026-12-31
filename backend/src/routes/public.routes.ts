@@ -15,6 +15,7 @@ import { publicEnquiryLimiter } from '../middleware/rateLimits';
 import { normaliseSubmission, BUILTIN_FORM_MAP, type FormKind } from '../services/formMapping';
 import { createEnquiryFromSubmission, createWhatsAppClickStub, type Attribution } from '../services/enquiry.service';
 import { quotationPdf } from '../pdf/documents';
+import { chatMediaAllowed } from '../services/files/links';
 import { logActivity, notify } from '../lib/audit';
 import { logger } from '../lib/logger';
 import { emitAutomationEvent } from '../services/automation';
@@ -229,11 +230,14 @@ r.post(
   }),
 );
 
+/** Chat files for Meta's servers only: a signed link that works for a day. Staff open files through /api/files. */
 r.get('/chat-media/:file', (req, res) => {
   const file = path.basename(String(req.params.file || ''));
   if (!/^[a-zA-Z0-9._-]+$/.test(file)) return res.sendStatus(400);
+  if (!chatMediaAllowed(file, req.query.e, req.query.s)) return res.sendStatus(403);
   const full = path.resolve(env.UPLOAD_DIR, 'chat-media', file);
   if (!fs.existsSync(full)) return res.sendStatus(404);
+  res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
   res.sendFile(full);
 });
 

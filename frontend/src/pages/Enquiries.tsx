@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Filter, MessageCircle, MessagesSquare, Phone, Save, Trash2, X } from 'lucide-react';
-import { api, openFile, qs } from '../services/api';
+import { api, downloadFile, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, salesUsers } from '../hooks/useLookups';
 import { Card, Empty, ErrorBox, Loading, PageHeader, Pagination, Select, useToast } from '../components/ui';
@@ -142,7 +142,7 @@ export default function Enquiries() {
   const activeFilters = FILTER_KEYS.filter((k) => k !== 'q' && k !== 'status' && filters[k]);
   const totalOpen = data ? Object.entries<number>(data.statusCounts).reduce((s, [k, n]) => (k === 'INVALID' ? s : s + n), 0) : undefined;
 
-  const exportAs = (format: 'csv' | 'xlsx') => openFile(`/enquiries${qs({ ...filters, format })}`, true).catch(toast.error);
+  const exportAs = (format: 'csv' | 'xlsx') => downloadFile(`/enquiries${qs({ ...filters, format })}`).catch(toast.error);
 
   return (
     <div>

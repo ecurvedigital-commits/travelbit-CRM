@@ -5,6 +5,8 @@ import { FileUp, Sparkles } from 'lucide-react';
 import { api } from '../services/api';
 import { Field, Input, Modal, Select, Textarea, useToast } from './ui';
 import { inr } from '../utils/format';
+import { useFileViewer } from './files/FileViewer';
+import { ACCEPT } from './files/types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function UploadQuotationModal({
@@ -19,6 +21,7 @@ export function UploadQuotationModal({
   const qc = useQueryClient();
   const nav = useNavigate();
   const toast = useToast();
+  const viewer = useFileViewer();
 
   const [enquiryId, setEnquiryId] = useState(fixedEnquiryId ?? '');
   const [file, setFile] = useState<File | null>(null);
@@ -128,15 +131,20 @@ export function UploadQuotationModal({
           </Field>
         )}
 
-        <Field label="Quotation file (PDF, Word, Excel, Image, Text — any format)">
+        <Field label="Quotation file (PDF, Word, Excel, image or text)">
           <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-ink-line bg-slate-50 px-4 py-4 text-center hover:border-forest">
             <FileUp className="h-6 w-6 text-forest" />
             <span className="text-sm font-medium text-ink">{file ? file.name : 'Click to choose any quotation file'}</span>
             <span className="text-xs text-ink-muted">
               {file ? `${(file.size / 1024).toFixed(1)} KB · Auto-reading details…` : 'PDF, DOCX, XLSX, JPG, PNG, TXT (max 20 MB)'}
             </span>
-            <input type="file" accept="*/*" className="hidden" onChange={(e) => onFilePick(e.target.files?.[0] ?? null)} />
+            <input type="file" accept={ACCEPT} className="hidden" onChange={(e) => onFilePick(e.target.files?.[0] ?? null)} />
           </label>
+          {file && (
+            <button type="button" className="mt-1 text-xs font-semibold text-forest underline" onClick={() => viewer.open({ name: file.name, local: file })}>
+              Preview file
+            </button>
+          )}
         </Field>
 
         {parse.isPending && (

@@ -106,7 +106,7 @@ export default function FollowUps() {
                     )}
                     {f.notes && <div className="mt-1 text-sm text-ink-muted">{f.notes}</div>}
                     {f.message && <div className="mt-1.5 whitespace-pre-wrap break-words rounded-lg bg-mint-soft px-2.5 py-1.5 text-sm text-ink">{f.message}</div>}
-                    <FollowUpFiles files={f.attachments} />
+                    <FollowUpFiles id={f.id} files={f.attachments} />
                     {f.status === 'PENDING' && f.autoSend && !f.sendError && <div className="mt-1 text-xs font-semibold text-success">Will be sent automatically</div>}
                     {f.status === 'PENDING' && f.sendError && <div className="mt-1 text-xs font-semibold text-danger">Not sent: {f.sendError}</div>}
                     {f.outcome && <div className="mt-1 text-sm text-success">✓ {f.outcome}</div>}

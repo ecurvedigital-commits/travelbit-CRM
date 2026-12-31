@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Download, Megaphone, Plus } from 'lucide-react';
-import { api, openFile, qs } from '../services/api';
+import { api, downloadFile, qs } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { CreateBookingModal } from '../components/CreateBookingModal';
 import { BroadcastModal } from '../components/BroadcastModal';
@@ -51,7 +51,7 @@ export default function Bookings() {
                 <Plus className="h-4 w-4" /> New booking
               </button>
             )}
-            <button className="btn-outline btn-sm" onClick={() => openFile(`/bookings${qs({ ...f, format: 'xlsx' })}`, true).catch(toast.error)}>
+            <button className="btn-outline btn-sm" onClick={() => downloadFile(`/bookings${qs({ ...f, format: 'xlsx' })}`).catch(toast.error)}>
               <Download className="h-4 w-4" /> Excel
             </button>
           </div>

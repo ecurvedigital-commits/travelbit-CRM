@@ -3,7 +3,9 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { ArrowLeft, CalendarClock, ExternalLink, FileText, Mail, MessageCircle, Phone, Plus, Send, Star, Trash2, Upload, Users } from 'lucide-react';
-import { api, openFile } from '../services/api';
+import { api } from '../services/api';
+import { useFileViewer } from '../components/files/FileViewer';
+import { quoteFile } from '../components/files/quoteFile';
 import { useAuth } from '../contexts/AuthContext';
 import { useLookups, salesUsers } from '../hooks/useLookups';
 import { UploadQuotationModal } from '../components/UploadQuotationModal';
@@ -449,7 +451,7 @@ function MessagesTab({ e }: { e: any }) {
 
 function QuotationsTab({ e }: { e: any }) {
   const { can } = useAuth();
-  const toast = useToast();
+  const viewer = useFileViewer();
   const nav = useNavigate();
   const [cmp, setCmp] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -518,7 +520,7 @@ function QuotationsTab({ e }: { e: any }) {
                   </td>
                   <td>{q.approvalStatus !== 'NOT_REQUIRED' && <StatusPill status={q.approvalStatus} />}</td>
                   <td className="whitespace-nowrap">
-                    <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/quotations/${q.id}/file`).catch(toast.error)} aria-label="File">
+                    <button className="btn-ghost btn-sm !px-2" onClick={() => viewer.open(quoteFile(q))} aria-label="File">
                       <FileText className="h-4 w-4" />
                     </button>
                     <button className="btn-ghost btn-sm" onClick={() => nav(`/quotations/${q.id}`)}>
@@ -601,7 +603,7 @@ function FollowUpsTab({ e, onNew }: { e: any; onNew: () => void }) {
                 </div>
                 {f.notes && <div className="text-xs text-ink-muted">{f.notes}</div>}
                 {f.message && <div className="mt-1 whitespace-pre-wrap break-words text-xs">“{f.message}”</div>}
-                <FollowUpFiles files={f.attachments} />
+                <FollowUpFiles id={f.id} files={f.attachments} />
                 {f.status === 'PENDING' && f.autoSend && !f.sendError && <div className="text-xs font-semibold text-success">Will be sent automatically</div>}
                 {f.status === 'PENDING' && f.sendError && <div className="text-xs font-semibold text-danger">Not sent: {f.sendError}</div>}
                 {f.outcome && <div className="text-xs text-success">Outcome: {f.outcome}</div>}

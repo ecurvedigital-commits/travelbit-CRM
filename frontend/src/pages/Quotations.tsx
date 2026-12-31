@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, Plus, Upload } from 'lucide-react';
-import { api, openFile, qs } from '../services/api';
+import { api, qs } from '../services/api';
+import { useFileViewer } from '../components/files/FileViewer';
+import { quoteFile } from '../components/files/quoteFile';
 import { useAuth } from '../contexts/AuthContext';
 import { UploadQuotationModal } from '../components/UploadQuotationModal';
-import { Card, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Select, Tabs, useToast } from '../components/ui';
+import { Card, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Select, Tabs } from '../components/ui';
 import { StatusPill } from '../components/StatusChip';
 import { ago, inr } from '../utils/format';
 
@@ -20,7 +22,7 @@ export default function Quotations() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadEnquiryId, setUploadEnquiryId] = useState<string | undefined>(undefined);
   const [enquiryId, setEnquiryId] = useState('');
-  const toast = useToast();
+  const viewer = useFileViewer();
   const enquiries = useQuery<{ items: any[] }>({
     queryKey: ['enquiries', 'picker'],
     queryFn: () => api.get('/enquiries?pageSize=100'),
@@ -118,7 +120,7 @@ export default function Quotations() {
                         <td>{q.approvalStatus !== 'NOT_REQUIRED' && <StatusPill status={q.approvalStatus} />}</td>
                         <td className="text-xs">{q.createdBy?.name}</td>
                         <td>
-                          <button className="btn-ghost btn-sm !px-2" onClick={() => openFile(`/quotations/${q.id}/file`).catch(toast.error)} aria-label="File">
+                          <button className="btn-ghost btn-sm !px-2" onClick={() => viewer.open(quoteFile(q))} aria-label="File">
                             <FileText className="h-4 w-4" />
                           </button>
                         </td>

@@ -21,6 +21,8 @@ import { isOwnSender, parseWebsiteLead, websiteLeadRef, type WebsiteLead } from 
 import { getConversation } from '../services/messaging.service';
 import { createEnquiryFromSubmission, handleInboundEmail } from '../services/enquiry.service';
 import { onInboundMessage } from '../services/automation';
+import { storeChatFile } from '../services/chatFiles';
+import { cleanName } from '../services/files/types';
 import { emitToStaff } from '../lib/socket';
 import { normalizePhone } from '../lib/phone';
 
@@ -36,6 +38,9 @@ type Account = 'smtp' | 'gmail';
 const FIRST_RUN = 30;
 const PER_RUN = 100;
 const HTML_BACKFILL = 25;
+const MAX_MAIL_FILES = 20;
+const MAX_MAIL_FILE = 25 * 1024 * 1024;
+const BLOCKED_MAIL_FILE = /\.(exe|bat|cmd|com|msi|sh|ps1|vbs|vbe|js|jse|wsf|hta|lnk|jar|dll|scr|pif)$/i;
 
 const AUTOMATED_SENDER =
   /^(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|security|digest|newsletter|news|updates?|info-noreply|marketing|promotions?|offers?|billing|invoice|statements?|support-noreply|accounts?-noreply)([+._-].*)?@/i;
@@ -261,6 +266,27 @@ async function backfillHtml(client: ImapFlow, account: Account) {
   }
 }
 
+/** Keeps the files of a mail so they can be opened in the CRM. What may not or cannot be stored stays as a name. */
+async function storeAttachments(mail: ParsedMail): Promise<(string | { type: string; url: string; name: string; mimeType: string; size: number })[]> {
+  const out: Awaited<ReturnType<typeof storeAttachments>> = [];
+  for (const a of mail.attachments.filter((x) => !x.related)) {
+    const name = cleanName(a.filename ?? 'attachment');
+    if (out.length >= MAX_MAIL_FILES || a.size > MAX_MAIL_FILE || BLOCKED_MAIL_FILE.test(name)) {
+      out.push(name);
+      continue;
+    }
+    try {
+      const f = await storeChatFile({ originalname: name, mimetype: a.contentType, buffer: a.content });
+      const kind = f.mimeType.split('/')[0];
+      out.push({ type: ['image', 'audio', 'video'].includes(kind) ? kind : 'file', url: f.url, name: f.name, mimeType: f.mimeType, size: f.size });
+    } catch (e) {
+      logger.warn({ err: e }, 'mail attachment not stored');
+      out.push(name);
+    }
+  }
+  return out;
+}
+
 async function importMessage(account: Account, uid: number, source: Buffer | undefined, internal: Set<string>): Promise<'skipped' | 'message' | 'lead'> {
   if (!source) return 'skipped';
   const mail = await simpleParser(source);
@@ -287,6 +313,7 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
   if (!res) return 'skipped';
   const { customer, createdEnquiry } = res;
   const conv = await getConversation(customer.id, 'EMAIL', fromAddr, account);
+  const attachments = await storeAttachments(mail);
   const stored = await prisma.message.create({
     data: {
       conversationId: conv.id,
@@ -296,7 +323,7 @@ async function importMessage(account: Account, uid: number, source: Buffer | und
       status: 'RECEIVED',
       externalId: extId,
       createdAt,
-      meta: { subject, from: fromAddr, account, synced: true, ...(html ? { html: true } : {}), attachments: mail.attachments.filter((a) => !a.related).map((a) => a.filename ?? 'attachment') },
+      meta: { subject, from: fromAddr, account, synced: true, ...(html ? { html: true } : {}), attachments },
       html: { create: { html } },
     },
   });
